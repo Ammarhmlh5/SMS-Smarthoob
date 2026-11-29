@@ -1,0 +1,113 @@
+name: Project validation
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: project-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            admin-console/package-lock.json
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.6
+
+      - name: Install mobile and backend dependencies
+        run: npm ci
+
+      - name: Install admin console dependencies
+        run: npm ci --prefix admin-console
+
+      - name: Generate and validate dependency SBOMs
+        run: |
+          npm sbom --package-lock-only --sbom-format=spdx > mobile-sbom.spdx.json
+          npm --prefix admin-console sbom --package-lock-only --sbom-format=spdx > admin-sbom.spdx.json
+          node -e "const fs=require('node:fs');for(const file of process.argv.slice(1)){const sbom=JSON.parse(fs.readFileSync(file,'utf8'));if(!Array.isArray(sbom.packages)||sbom.packages.length===0)throw new Error('Missing SBOM packages');}" mobile-sbom.spdx.json admin-sbom.spdx.json
+
+      - name: Upload dependency SBOMs
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-sbom-${{ github.run_id }}
+          path: |
+            mobile-sbom.spdx.json
+            admin-sbom.spdx.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Generate and enforce production dependency audit reports
+        run: |
+          set +e
+          npm audit --omit=dev --json > mobile-dependency-audit.json
+          mobile_audit_status=$?
+          npm audit --prefix admin-console --omit=dev --json > admin-dependency-audit.json
+          admin_audit_status=$?
+          set -e
+          node scripts/check-production-audit.mjs "$mobile_audit_status" "$admin_audit_status" mobile-dependency-audit.json admin-dependency-audit.json
+
+      - name: Upload production dependency audit reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-dependency-audits-${{ github.run_id }}
+          path: |
+            mobile-dependency-audit.json
+            admin-dependency-audit.json
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Run application tests
+        run: npm test
+
+      - name: Run local API tests
+        run: npm run test:local-api
+
+      - name: Type-check and lint mobile application
+        run: |
+          npm run typecheck
+          npm run lint
+
+      - name: Type-check Supabase Edge Functions
+        run: |
+          deno check --no-lock --node-modules-dir=none supabase/functions/admin-api/index.ts
+          deno check --no-lock --node-modules-dir=none supabase/functions/billing-api/index.ts
+
+      - name: Type-check and build admin console
+        run: |
+          npm run admin:typecheck
+          npm run admin:build
+
+      - name: Export Android JavaScript bundle
+        run: npx expo export --platform android --source-maps --output-dir .expo/ci-android-export
+
+      - name: Check mobile bundle isolation
+        run: node scripts/audit-mobile-artifact.mjs .expo/ci-android-export
+
+      - name: Export iOS JavaScript bundle
+        run: npx expo export --platform ios --source-maps --output-dir .expo/ci-ios-export
+
+      - name: Check iOS bundle isolation
+        run: node scripts/audit-mobile-artifact.mjs .expo/ci-ios-export

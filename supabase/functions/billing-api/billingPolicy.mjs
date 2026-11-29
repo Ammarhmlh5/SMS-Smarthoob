@@ -1,0 +1,130 @@
+/** @param {string | null} authorization */
+export function parseBearerToken(authorization) {
+  if (typeof authorization !== 'string') return null;
+  const match = /^Bearer\s+(.+)$/i.exec(authorization);
+  return match?.[1] ?? null;
+}
+
+export class RequestBodyTooLargeError extends Error {
+  constructor() {
+    super('Request body exceeds the maximum allowed size.');
+    this.name = 'RequestBodyTooLargeError';
+  }
+}
+
+/** @param {unknown} created */
+export function parseStripeEventTimestamp(created) {
+  if (!Number.isSafeInteger(created) || created <= 0) return null;
+  const date = new Date(created * 1000);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}
+
+/** @param {unknown} created */
+export function parsePayPalEventTimestamp(created) {
+  if (typeof created !== 'string' || !created.trim()) return null;
+  const milliseconds = Date.parse(created);
+  return Number.isFinite(milliseconds) ? new Date(milliseconds).toISOString() : null;
+}
+
+export function shouldRetryUnlinkedStripeSubscription(metadata, linkedSubscription) {
+  return linkedSubscription == null &&
+    typeof metadata?.supabase_user_id === 'string' &&
+    metadata.supabase_user_id.trim().length > 0;
+}
+
+/** @param {string} timestamp */
+export function providerTimestampFilter(timestamp) {
+  const milliseconds = Date.parse(timestamp);
+  if (!Number.isFinite(milliseconds)) throw new RangeError('Provider event timestamp must be valid.');
+  return `provider_event_created_at.is.null,provider_event_created_at.lte.${new Date(milliseconds).toISOString()}`;
+}
+
+/**
+ * @param {{ body: ReadableStream<Uint8Array> | null; headers?: Headers }} request
+ * @param {number} maximumBytes
+ * @returns {Promise<string>}
+ */
+export async function readBoundedBody(request, maximumBytes) {
+  if (!Number.isSafeInteger(maximumBytes) || maximumBytes < 0) {
+    throw new RangeError('maximumBytes must be a non-negative safe integer.');
+  }
+
+  const contentLength = request.headers?.get('content-length');
+  if (contentLength && /^\d+$/.test(contentLength) && Number(contentLength) > maximumBytes) {
+    throw new RequestBodyTooLargeError();
+  }
+
+  if (!request.body) return '';
+
+  const reader = request.body.getReader();
+  const chunks = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > maximumBytes) {
+        await reader.cancel();
+        throw new RequestBodyTooLargeError();
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const body = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(body);
+}
+
+/**
+ * @param {string | undefined} secret
+ * @param {string} rawBody
+ * @param {string} signatureHeader
+ * @param {number} [now]
+ * @returns {Promise<boolean>}
+ */
+export async function verifyStripeSignature(secret, rawBody, signatureHeader, now = Date.now()) {
+  if (!secret || !Number.isFinite(now)) return false;
+
+  const parts = signatureHeader.split(',').map((part) => part.trim());
+  const timestampPart = parts.find((part) => part.startsWith('t='));
+  const timestamp = timestampPart?.slice(2);
+  const timestampSeconds = Number(timestamp);
+  const signatures = parts
+    .filter((part) => part.startsWith('v1='))
+    .map((part) => part.slice(3))
+    .filter((signature) => /^[a-f\d]{64}$/i.test(signature));
+
+  if (!timestamp || !/^\d+$/.test(timestamp) || !Number.isSafeInteger(timestampSeconds) || signatures.length === 0) {
+    return false;
+  }
+
+  const ageSeconds = Math.abs(Math.floor(now / 1000) - timestampSeconds);
+  if (ageSeconds > 300) return false;
+
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const signature = await crypto.subtle.sign('HMAC', key, encoder.encode(`${timestamp}.${rawBody}`));
+  const expected = Array.from(new Uint8Array(signature), (byte) => byte.toString(16).padStart(2, '0')).join('');
+
+  return signatures.some((candidate) => {
+    let mismatch = 0;
+    for (let index = 0; index < expected.length; index += 1) {
+      mismatch |= expected.charCodeAt(index) ^ candidate.toLowerCase().charCodeAt(index);
+    }
+    return mismatch === 0;
+  });
+}
