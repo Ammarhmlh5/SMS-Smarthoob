@@ -17,13 +17,14 @@ authenticated user saw and could modify the same connections and settings.
 - service_role grant retained so the edge function can still operate.
 
 ### 2. gateway_settings — convert from single shared row to per-user rows
-- Changed the primary key from `smallint` (always 1) to `uuid` so each user
-  gets their own row.
+- Kept the existing `smallint` primary key and added a sequence for additional
+  per-user rows.
 - Added `user_id` column (uuid, NOT NULL, defaults to auth.uid(), unique).
 - Added foreign key to auth.users(id) ON DELETE CASCADE.
-- The old single row (id=1) is preserved: its user_id is set to the first
-  user who created it so their data is not lost. A new per-user default row
-  is auto-created for any user who doesn't have one yet.
+- The old single row (id=1) is assigned to the first user when one exists.
+- On a fresh project without Auth users, the untouched empty placeholder is
+  removed. Non-empty settings are preserved and require an owner before this
+  migration can complete.
 - RLS already enabled, now has 4 owner-scoped policies.
 - Granted CRUD to `authenticated` only (replaces the old service_role-only grant).
 - service_role grant retained for the edge function.
@@ -34,8 +35,7 @@ authenticated user saw and could modify the same connections and settings.
 - `service_role` retains access for the edge function.
 
 ### 4. Notes
-- The existing single gateway_settings row (id=1) is kept and reassigned to
-  the first user, so their previous data is not lost.
+- No per-user default settings row is auto-created by this migration.
 - Existing gateway_connections rows are assigned to the first user so their
   data is not lost.
 - The edge function is updated separately to use the user's JWT for per-user
@@ -99,6 +99,16 @@ ALTER TABLE gateway_settings ADD COLUMN IF NOT EXISTS user_id uuid;
 UPDATE gateway_settings
 SET user_id = (SELECT id FROM auth.users ORDER BY created_at LIMIT 1)
 WHERE user_id IS NULL;
+
+-- A fresh project has no Auth user yet. Remove only the untouched placeholder
+-- row; non-empty settings remain and make the NOT NULL migration fail safely.
+DELETE FROM gateway_settings
+WHERE user_id IS NULL
+  AND endpoint_url = ''
+  AND sender_name = ''
+  AND api_key = ''
+  AND batch_size = 50
+  AND max_retries = 3;
 
 ALTER TABLE gateway_settings
   ALTER COLUMN user_id SET NOT NULL,

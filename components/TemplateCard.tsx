@@ -12,6 +12,7 @@ import { colors, fonts, spacing } from '@/constants/theme';
 
 type TemplateCardProps = {
   template: MessageTemplate;
+  canManage: boolean;
   disabled: boolean;
   onEdit: () => void;
   onCopy?: () => void;
@@ -19,7 +20,15 @@ type TemplateCardProps = {
   onDeleted: (id: string) => void;
 };
 
-export function TemplateCard({ template, disabled, onEdit, onCopy, onPreview, onDeleted }: TemplateCardProps) {
+export function TemplateCard({
+  template,
+  canManage,
+  disabled,
+  onEdit,
+  onCopy,
+  onPreview,
+  onDeleted,
+}: TemplateCardProps) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -114,8 +123,8 @@ export function TemplateCard({ template, disabled, onEdit, onCopy, onPreview, on
             </Pressable>
           ) : null}
 
-          {/* تعديل – معطّل للافتراضية */}
-          {!isDefault && (
+          {/* تعديل متاح للمالك فقط، بما فيه مالك القالب الافتراضي */}
+          {canManage && (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="تعديل القالب"
@@ -127,8 +136,7 @@ export function TemplateCard({ template, disabled, onEdit, onCopy, onPreview, on
             </Pressable>
           )}
 
-          {/* حذف – معطّل للافتراضية */}
-          {!isDefault && (
+          {canManage && (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="حذف القالب"

@@ -277,80 +277,34 @@ class Database {
       );
     }
 
-    // Insert default templates if not exist
-    await this.seedDefaultTemplates();
+    await this.retireLegacyDefaultTemplates();
   }
 
-  private async seedDefaultTemplates(): Promise<void> {
+  private async retireLegacyDefaultTemplates(): Promise<void> {
     if (!this.db) return;
 
-    const defaultTemplates = [
-      {
-        id: 'default_1',
-        title: 'ترحيب بالعميل',
-        body: 'مرحباً {{الاسم}}، شكراً لانضمامك إلى خدماتنا!',
-        is_default: true
-      },
-      {
-        id: 'default_2',
-        title: 'تأكيد الطلب',
-        body: 'عزيزي {{الاسم}}، تم تأكيد طلبك رقم {{رقم_الطلب}}. المبلغ المستحق: {{المبلغ}} ريال.',
-        is_default: true
-      },
-      {
-        id: 'default_3',
-        title: 'إشعار بالدفع',
-        body: '{{الاسم}}، مبلغ {{المبلغ}} ريال مستحق. تاريخ الاستحقاق: {{تاريخ_الاستحقاق}}.',
-        is_default: true
-      },
-      {
-        id: 'default_4',
-        title: 'تذكير بالموعد',
-        body: 'تذكير: موعدك يوم {{التاريخ}} الساعة {{الوقت}}. نرجو الحضور في الوقت المحدد.',
-        is_default: true
-      },
-      {
-        id: 'default_5',
-        title: 'شكراً بعد الشراء',
-        body: 'شكراً لثقتكم بنا {{الاسم}}! نقدر تواصلكم دائماً.',
-        is_default: true
-      },
-      {
-        id: 'default_6',
-        title: 'إشعار بالشحن',
-        body: '{{الاسم}}، تم شحن طلبك رقم {{رقم_الطلب}}. رقم التتبع: {{رقم_التتبع}}',
-        is_default: true
-      },
-      {
-        id: 'default_7',
-        title: 'تأكيد الدفع',
-        body: 'عزيزي {{الاسم}}، تم استلام مبلغ {{المبلغ}} ريال. رقم الفاتورة: {{رقم_الفاتورة}}',
-        is_default: true
-      }
-    ];
-
-    for (const template of defaultTemplates) {
-      const existing = await this.db.getFirstAsync<{ id: string }>(
-        'SELECT id FROM templates WHERE id = ?',
-        [template.id]
-      );
-      
-      if (!existing) {
-        const now = new Date().toISOString();
-        await this.db.runAsync(
-          `INSERT INTO templates (id, title, body, user_id, is_default, created_at, updated_at, sync_status)
-           VALUES (?, ?, ?, 'default', ?, ?, ?, 'synced')`,
-          [template.id, template.title, template.body, 1, now, now]
+    await this.withTransaction(async (transaction) => {
+      for (let index = 1; index <= 7; index += 1) {
+        const legacyId = `default_${index}`;
+        await transaction.runAsync(
+          `UPDATE templates
+           SET user_id = 'legacy-defaults', is_default = 0, sync_status = 'synced'
+           WHERE id = ? AND is_default = 1`,
+          [legacyId],
+        );
+        await transaction.runAsync(
+          "UPDATE sync_log SET synced = 1 WHERE table_name = 'templates' AND record_id = ?",
+          [legacyId],
         );
       }
-    }
+    });
   }
 
   private async migrateLegacyTemplateIds(): Promise<void> {
     if (!this.db) return;
 
     const legacyTemplates = await this.db.getAllAsync<{ id: string }>(
-      'SELECT id FROM templates WHERE is_default = 0',
+      "SELECT id FROM templates WHERE is_default = 0 AND user_id != 'legacy-defaults'",
     );
     const migrations = legacyTemplates
       .filter((template) => !isUuid(template.id))
@@ -469,16 +423,29 @@ class Database {
     return newTemplate;
   }
 
-  async updateTemplate(id: string, updates: Partial<MessageTemplate>): Promise<void> {
+  async updateTemplate(
+    id: string,
+    currentUserId: string,
+    updates: Partial<MessageTemplate>,
+  ): Promise<void> {
     if (!this.isInitialized) await this.initialize();
-    
-    const now = new Date().toISOString();
+
     await this.withTransaction(async (transaction) => {
+      const template = await transaction.getFirstAsync<{ user_id: string }>(
+        'SELECT user_id FROM templates WHERE id = ?',
+        [id],
+      );
+      if (!template || template.user_id !== currentUserId) {
+        throw new Error('لا تملك صلاحية تعديل هذا القالب.');
+      }
+
+      const now = new Date().toISOString();
       await transaction.runAsync(
         `UPDATE templates
          SET title = COALESCE(?, title),
              body = COALESCE(?, body),
              variable_mappings = COALESCE(?, variable_mappings),
+             is_default = COALESCE(?, is_default),
              updated_at = ?,
              sync_status = ?
          WHERE id = ?`,
@@ -486,6 +453,7 @@ class Database {
           updates.title ?? null,
           updates.body ?? null,
           updates.variable_mappings ?? null,
+          updates.is_default === undefined ? null : updates.is_default ? 1 : 0,
           now,
           'pending',
           id,
@@ -495,15 +463,17 @@ class Database {
     });
   }
 
-  async deleteTemplate(id: string): Promise<void> {
+  async deleteTemplate(id: string, currentUserId: string): Promise<void> {
     if (!this.isInitialized) await this.initialize();
 
     await this.withTransaction(async (transaction) => {
-      const template = await transaction.getFirstAsync<{ is_default: number }>(
-        'SELECT is_default FROM templates WHERE id = ?',
+      const template = await transaction.getFirstAsync<{ user_id: string }>(
+        'SELECT user_id FROM templates WHERE id = ?',
         [id],
       );
-      if (!template || template.is_default === 1) return;
+      if (!template || template.user_id !== currentUserId) {
+        throw new Error('لا تملك صلاحية حذف هذا القالب.');
+      }
 
       await transaction.runAsync('DELETE FROM templates WHERE id = ?', [id]);
       await this.logSync('templates', id, 'delete', transaction);
@@ -835,15 +805,15 @@ class Database {
 
     switch (item.table_name) {
       case 'templates':
-        await this.syncTemplate(item);
+        await this.syncTemplate(item, data.user.id);
         break;
       case 'campaigns':
-        await this.syncCampaign(item);
+        await this.syncCampaign(item, data.user.id);
         break;
     }
   }
 
-  private async syncTemplate(item: SyncLog): Promise<void> {
+  private async syncTemplate(item: SyncLog, currentUserId: string): Promise<void> {
     if (item.action === 'delete') {
       if (!isUuid(item.record_id)) {
         throw new Error(`معرف القالب المحذوف غير صالح للمزامنة: ${item.record_id}`);
@@ -862,12 +832,16 @@ class Database {
     if (!isUuid(template.id)) {
       throw new Error(`معرف القالب المحلي غير صالح للمزامنة: ${template.id}`);
     }
+    if (template.user_id !== currentUserId) {
+      throw new Error('ملكية القالب المحلي لا تطابق حساب Supabase الحالي؛ لم تتم مزامنته.');
+    }
 
     const { error } = await supabase.from('message_templates').upsert({
       id: template.id,
       title: template.title,
       body: template.body,
       variable_mappings: JSON.parse(template.variable_mappings || '{}'),
+      is_default: template.is_default,
       user_id: template.user_id,
       created_at: template.created_at,
       updated_at: template.updated_at
@@ -876,7 +850,7 @@ class Database {
     if (error) throw error;
   }
 
-  private async syncCampaign(item: SyncLog): Promise<void> {
+  private async syncCampaign(item: SyncLog, currentUserId: string): Promise<void> {
     const campaign = await this.db!.getFirstAsync<Campaign>(
       'SELECT * FROM campaigns WHERE id = ?',
       [item.record_id]
@@ -886,6 +860,9 @@ class Database {
 
     if (!isUuid(campaign.id)) {
       throw new Error(`معرف الحملة المحلية غير صالح للمزامنة: ${campaign.id}`);
+    }
+    if (campaign.user_id !== currentUserId) {
+      throw new Error('ملكية الحملة المحلية لا تطابق حساب Supabase الحالي؛ لم تتم مزامنتها.');
     }
 
     if (item.action === 'delete') {
@@ -914,23 +891,28 @@ class Database {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
 
-    // Pull templates
-    const { data: templates, error: templatesError } = await supabase
-      .from('message_templates')
-      .select('*')
-      .eq('user_id', user.id);
-    if (templatesError) throw templatesError;
+    const [ownedTemplatesResult, defaultTemplatesResult] = await Promise.all([
+      supabase.from('message_templates').select('*').eq('user_id', user.id),
+      supabase.from('message_templates').select('*').eq('is_default', true),
+    ]);
+    if (ownedTemplatesResult.error) throw ownedTemplatesResult.error;
+    if (defaultTemplatesResult.error) throw defaultTemplatesResult.error;
+    const templatesById = new Map(
+      [...(ownedTemplatesResult.data ?? []), ...(defaultTemplatesResult.data ?? [])]
+        .map((template) => [template.id, template] as const),
+    );
 
-    if (templates && templates.length > 0) {
-      for (const template of templates) {
+    if (templatesById.size > 0) {
+      for (const template of templatesById.values()) {
         await this.db!.runAsync(
           `INSERT INTO templates (id, title, body, variable_mappings, user_id, is_default, created_at, updated_at, sync_status)
-           VALUES (?, ?, ?, ?, ?, 0, ?, ?, 'synced')
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'synced')
            ON CONFLICT(id) DO UPDATE SET
              title = excluded.title,
              body = excluded.body,
              variable_mappings = excluded.variable_mappings,
              user_id = excluded.user_id,
+             is_default = excluded.is_default,
              created_at = excluded.created_at,
              updated_at = excluded.updated_at,
              sync_status = 'synced'
@@ -941,6 +923,7 @@ class Database {
             template.body,
             JSON.stringify(template.variable_mappings ?? {}),
             template.user_id,
+            template.is_default ? 1 : 0,
             template.created_at,
             template.updated_at,
           ]

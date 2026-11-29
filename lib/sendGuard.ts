@@ -8,9 +8,10 @@
  * 4. جاهزية البيانات والمستلمين
  */
 
-import { supabase } from './supabase';
+import { isLocalApiConfigured, supabase } from './supabase';
 import { loadSettings } from './settingsStore';
 import type { AppSettings } from './settingsStore';
+import { getMyAccountAccess } from './accountAccess';
 
 export type SendGateStatus =
   | 'APPROVED'
@@ -18,7 +19,10 @@ export type SendGateStatus =
   | 'BLOCKED_FEATURE_DISABLED'
   | 'BLOCKED_MISSING_GATEWAY'
   | 'BLOCKED_NO_RECIPIENTS'
-  | 'BLOCKED_INVALID_STATE';
+  | 'BLOCKED_INVALID_STATE'
+  | 'BLOCKED_ACCOUNT_SUSPENDED'
+  | 'BLOCKED_SUBSCRIPTION_INACTIVE'
+  | 'BLOCKED_ACCOUNT_STATUS_UNAVAILABLE';
 
 export interface SendGateResult {
   status: SendGateStatus;
@@ -51,6 +55,36 @@ export async function evaluateSendGate(params: SendGateParams): Promise<SendGate
       status: 'BLOCKED_NO_SESSION',
       canProceed: false,
       message: 'تعذر التحقق من جلسة المستخدم. يرجى تسجيل الدخول مجدداً.',
+    };
+  }
+
+  try {
+    const accountAccess = await getMyAccountAccess();
+    if (accountAccess.account_status === 'suspended') {
+      return {
+        status: 'BLOCKED_ACCOUNT_SUSPENDED',
+        canProceed: false,
+        message: 'الحساب موقوف. تواصل مع مدير النظام لمراجعة حالة الحساب.',
+      };
+    }
+    if (
+      !isLocalApiConfigured &&
+      accountAccess.subscription_status !== 'active'
+    ) {
+      return {
+        status: 'BLOCKED_SUBSCRIPTION_INACTIVE',
+        canProceed: false,
+        message:
+          accountAccess.subscription_status === 'pending'
+            ? 'اشتراكك بانتظار الدفع. أكمل اشتراكك من الإعدادات قبل بدء الإرسال.'
+            : 'اشتراكك غير نشط أو منتهي. جدد الاشتراك من الإعدادات قبل بدء الإرسال.',
+      };
+    }
+  } catch {
+    return {
+      status: 'BLOCKED_ACCOUNT_STATUS_UNAVAILABLE',
+      canProceed: false,
+      message: 'تعذر التحقق من صلاحية الحساب. لم يبدأ الإرسال؛ أعد المحاولة عند توفر الاتصال.',
     };
   }
 

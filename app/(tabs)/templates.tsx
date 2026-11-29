@@ -16,6 +16,7 @@ import { TemplateForm } from '@/components/TemplateForm';
 import { TemplatePreviewModal } from '@/components/TemplatePreviewModal';
 import { fetchTemplates, syncTemplates } from '@/lib/templates';
 import type { MessageTemplate } from '@/lib/templates';
+import { useAuth } from '@/lib/auth';
 import { colors, fonts, spacing } from '@/constants/theme';
 
 /** فئات التصفية */
@@ -40,6 +41,7 @@ type SyncFeedback = {
 
 export default function TemplatesScreen() {
   const insets = useSafeAreaInsets();
+  const { session, accountAccess } = useAuth();
   const [templates, setTemplates] = useState<MessageTemplate[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -163,7 +165,7 @@ export default function TemplatesScreen() {
       <View style={[styles.topBar, { paddingTop: insets.top + spacing.sm }]}>
         <View style={styles.headerText}>
           <Text style={styles.heading}>القوالب</Text>
-          <Text style={styles.subheading}>أنشئ رسائل جاهزة تستخدمها في حملاتك</Text>
+          <Text style={styles.subheading}>اختر من القوالب الافتراضية أو أنشئ قالباً خاصاً بك</Text>
         </View>
         <Pressable
           accessibilityRole="button"
@@ -288,6 +290,7 @@ export default function TemplatesScreen() {
             <TemplateCard
               key={template.id}
               template={template}
+              canManage={template.user_id === session?.user.id}
               disabled={isFormOpen}
               onEdit={() => setForm({ mode: 'edit', template })}
               onCopy={() => handleCopy(template)}
@@ -317,6 +320,7 @@ export default function TemplatesScreen() {
               <TemplateForm
                 key={form.mode === 'edit' ? form.template.id : 'create'}
                 template={form.mode === 'edit' ? form.template : null}
+                isSystemAdmin={accountAccess?.is_system_admin === true}
                 initialValues={form.mode === 'create' ? form.initialValues : undefined}
                 onSaved={handleSaved}
                 onCancel={() => setForm({ mode: 'closed' })}

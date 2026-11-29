@@ -11,61 +11,189 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Mail, Lock, Eye, EyeOff } from 'lucide-react-native';
+import { Mail, Lock, Eye, EyeOff, CheckCircle2 } from 'lucide-react-native';
 import { isLocalApiConfigured, isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { colors, fonts, spacing } from '@/constants/theme';
 
 type Mode = 'signin' | 'signup';
 
-function validate(email: string, password: string): string | null {
-  if (!email.includes('@')) return 'أدخل بريداً إلكترونياً صحيحاً';
+function validate(
+  email: string,
+  password: string,
+  mode: Mode,
+  confirmPassword: string,
+): string | null {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email.trim())) {
+    return 'أدخل بريداً إلكترونياً صحيحاً';
+  }
   if (password.length < 6) return 'كلمة المرور يجب أن تكون 6 أحرف على الأقل';
+  if (mode === 'signup' && !confirmPassword) return 'أعد إدخال كلمة المرور للتأكيد';
+  if (mode === 'signup' && password !== confirmPassword) {
+    return 'كلمتا المرور غير متطابقتين';
+  }
   return null;
+}
+
+function getAuthErrorMessage(
+  message: string,
+  code: string | undefined,
+  mode: Mode,
+): string {
+  const normalizedMessage = message.toLowerCase();
+  const normalizedCode = code?.toLowerCase() ?? '';
+
+  if (
+    mode === 'signin' &&
+    (normalizedCode === 'invalid_credentials' || normalizedMessage.includes('invalid login'))
+  ) {
+    return 'البريد الإلكتروني أو كلمة المرور غير صحيحة.';
+  }
+  if (
+    normalizedCode === 'email_not_confirmed' ||
+    normalizedMessage.includes('email not confirmed')
+  ) {
+    return 'أكد بريدك الإلكتروني من الرسالة التي وصلتك، ثم سجّل الدخول.';
+  }
+  if (
+    normalizedCode === 'user_already_exists' ||
+    normalizedCode === 'email_exists' ||
+    normalizedMessage.includes('already registered')
+  ) {
+    return 'هذا البريد مسجل بالفعل. انتقل إلى تسجيل الدخول.';
+  }
+  if (
+    normalizedCode === 'weak_password' ||
+    normalizedMessage.includes('password should be')
+  ) {
+    return 'كلمة المرور ضعيفة. استخدم كلمة مرور أقوى.';
+  }
+  if (
+    normalizedCode === 'email_address_invalid' ||
+    normalizedMessage.includes('invalid email')
+  ) {
+    return 'تحقق من كتابة البريد الإلكتروني بشكل صحيح.';
+  }
+  if (
+    normalizedCode === 'over_email_send_rate_limit' ||
+    normalizedMessage.includes('rate limit')
+  ) {
+    return 'تم إرسال طلبات كثيرة. انتظر قليلًا ثم حاول مجددًا.';
+  }
+  if (
+    normalizedCode === 'signup_disabled' ||
+    normalizedCode === 'email_provider_disabled'
+  ) {
+    return 'إنشاء الحسابات غير متاح حاليًا. تواصل مع مدير النظام.';
+  }
+  return mode === 'signin'
+    ? 'تعذر تسجيل الدخول. تحقق من بياناتك وحاول مرة أخرى.'
+    : 'تعذر إنشاء الحساب. تحقق من بياناتك وحاول مرة أخرى.';
 }
 
 export default function LoginScreen() {
   const [mode, setMode] = useState<Mode>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'error' | 'success'; message: string } | null>(null);
+  const [confirmationPending, setConfirmationPending] = useState(false);
 
   const switchMode = (newMode: Mode) => {
     setMode(newMode);
-    setError(null);
+    setConfirmPassword('');
+    setShowConfirmPassword(false);
+    setFeedback(null);
+    setConfirmationPending(false);
   };
 
   const handleSubmit = async () => {
-    const validationError = validate(email, password);
+    const validationError = validate(email, password, mode, confirmPassword);
     if (validationError) {
-      setError(validationError);
+      setFeedback({ type: 'error', message: validationError });
       return;
     }
     if (!isSupabaseConfigured && !isLocalApiConfigured) {
-      setError('المصادقة غير مهيأة لهذه المعاينة. أضف إعدادات Supabase لتفعيل تسجيل الدخول.');
+      setFeedback({
+        type: 'error',
+        message: 'المصادقة غير مهيأة. أضف إعدادات Supabase لتفعيل إنشاء الحسابات.',
+      });
       return;
     }
 
     setBusy(true);
-    setError(null);
+    setFeedback(null);
+    setConfirmationPending(false);
     try {
-      const { error: authError } =
-        mode === 'signin'
-          ? await supabase.auth.signInWithPassword({ email: email.trim(), password })
-          : await supabase.auth.signUp({ email: email.trim(), password });
-
-      if (authError) {
-        setError(
-          authError.message.includes('Invalid login')
-            ? 'البريد أو كلمة المرور غير صحيحة'
-            : authError.message.includes('already')
-              ? 'هذا البريد مسجل بالفعل، سجّل الدخول'
-              : 'تعذر إتمام العملية. تأكد من البيانات وحاول مرة أخرى.',
-        );
+      if (mode === 'signin') {
+        const { error: authError } = await supabase.auth.signInWithPassword({
+          email: email.trim(),
+          password,
+        });
+        if (authError) {
+          setFeedback({
+            type: 'error',
+            message: getAuthErrorMessage(authError.message, authError.code, mode),
+          });
+        }
+      } else {
+        const { data, error: authError } = await supabase.auth.signUp({
+          email: email.trim(),
+          password,
+        });
+        if (authError) {
+          setFeedback({
+            type: 'error',
+            message: getAuthErrorMessage(authError.message, authError.code, mode),
+          });
+        } else if (data.session) {
+          setConfirmationPending(false);
+        } else if (data.user) {
+          setConfirmationPending(true);
+          setFeedback({
+            type: 'success',
+            message: 'تم إنشاء الحساب. أرسلنا رسالة تأكيد إلى بريدك الإلكتروني؛ افتحها ثم سجّل الدخول.',
+          });
+        } else {
+          throw new Error('لم يُرجع خادم المصادقة حسابًا جديدًا.');
+        }
       }
     } catch {
-      setError('تعذر الاتصال بالخادم. تحقق من اتصالك بالإنترنت.');
+      setFeedback({
+        type: 'error',
+        message: 'تعذر الاتصال بخدمة المصادقة. تحقق من الإنترنت وحاول مرة أخرى.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResendConfirmation = async () => {
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const { error: resendError } = await supabase.auth.resend({
+        type: 'signup',
+        email: email.trim(),
+      });
+      if (resendError) {
+        setFeedback({
+          type: 'error',
+          message: getAuthErrorMessage(resendError.message, resendError.code, 'signup'),
+        });
+      } else {
+        setFeedback({
+          type: 'success',
+          message: 'إذا كان الحساب بحاجة إلى تأكيد، فستصلك رسالة جديدة قريبًا.',
+        });
+      }
+    } catch {
+      setFeedback({
+        type: 'error',
+        message: 'تعذر إعادة إرسال رسالة التأكيد. تحقق من الإنترنت وحاول مرة أخرى.',
+      });
     } finally {
       setBusy(false);
     }
@@ -103,12 +231,15 @@ export default function LoginScreen() {
                 value={email}
                 onChangeText={(v) => {
                   setEmail(v);
-                  setError(null);
+                  setFeedback(null);
+                  setConfirmationPending(false);
                 }}
                 placeholder="name@example.com"
                 placeholderTextColor={colors.neutral[400]}
+                accessibilityLabel="البريد الإلكتروني"
                 autoCapitalize="none"
                 autoCorrect={false}
+                autoComplete="email"
                 keyboardType="email-address"
                 editable={!busy}
                 style={[styles.input, styles.ltrText]}
@@ -125,13 +256,15 @@ export default function LoginScreen() {
                   value={password}
                   onChangeText={(v) => {
                     setPassword(v);
-                    setError(null);
+                    setFeedback(null);
                   }}
                   placeholder="••••••••"
                   placeholderTextColor={colors.neutral[400]}
+                  accessibilityLabel="كلمة المرور"
                   secureTextEntry={!showPassword}
                   autoCapitalize="none"
                   autoCorrect={false}
+                  autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
                   editable={!busy}
                   style={[styles.input, styles.ltrText, styles.passwordInput]}
                 />
@@ -149,9 +282,86 @@ export default function LoginScreen() {
                   )}
                 </Pressable>
               </View>
+              {mode === 'signup' ? (
+                <Text style={styles.passwordHint}>استخدم 6 أحرف على الأقل.</Text>
+              ) : null}
             </View>
 
-            {error ? <Text style={styles.errorText}>{error}</Text> : null}
+            {mode === 'signup' ? (
+              <View style={styles.field}>
+                <View style={styles.labelRow}>
+                  <Lock size={16} color={colors.neutral[500]} strokeWidth={2} />
+                  <Text style={styles.label}>تأكيد كلمة المرور</Text>
+                </View>
+                <View style={styles.passwordRow}>
+                  <TextInput
+                    value={confirmPassword}
+                    onChangeText={(value) => {
+                      setConfirmPassword(value);
+                      setFeedback(null);
+                    }}
+                    placeholder="••••••••"
+                    placeholderTextColor={colors.neutral[400]}
+                    accessibilityLabel="تأكيد كلمة المرور"
+                    secureTextEntry={!showConfirmPassword}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoComplete="new-password"
+                    editable={!busy}
+                    style={[styles.input, styles.ltrText, styles.passwordInput]}
+                  />
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      showConfirmPassword ? 'إخفاء تأكيد كلمة المرور' : 'إظهار تأكيد كلمة المرور'
+                    }
+                    onPress={() => setShowConfirmPassword((visible) => !visible)}
+                    disabled={busy}
+                    style={styles.eyeButton}
+                  >
+                    {showConfirmPassword ? (
+                      <EyeOff size={18} color={colors.neutral[500]} strokeWidth={2} />
+                    ) : (
+                      <Eye size={18} color={colors.neutral[500]} strokeWidth={2} />
+                    )}
+                  </Pressable>
+                </View>
+              </View>
+            ) : null}
+
+            {feedback ? (
+              <View
+                accessibilityLiveRegion="polite"
+                accessibilityRole={feedback.type === 'error' ? 'alert' : 'text'}
+                style={[
+                  styles.feedback,
+                  feedback.type === 'error' ? styles.errorFeedback : styles.successFeedback,
+                ]}
+              >
+                {feedback.type === 'success' ? (
+                  <CheckCircle2 size={18} color={colors.success[700]} />
+                ) : null}
+                <Text
+                  style={[
+                    styles.feedbackText,
+                    feedback.type === 'error' ? styles.errorText : styles.successText,
+                  ]}
+                >
+                  {feedback.message}
+                </Text>
+              </View>
+            ) : null}
+
+            {confirmationPending ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={handleResendConfirmation}
+                disabled={busy}
+                style={({ pressed }) => [styles.resendLink, pressed && styles.pressed]}
+              >
+                <Text style={styles.switchLink}>إعادة إرسال رسالة التأكيد</Text>
+              </Pressable>
+            ) : null}
 
             <Pressable
               accessibilityRole="button"
@@ -290,6 +500,45 @@ const styles = StyleSheet.create({
     color: colors.error[600],
     textAlign: 'right',
     writingDirection: 'rtl',
+  },
+  feedback: {
+    flexDirection: 'row-reverse',
+    alignItems: 'flex-start',
+    gap: spacing.xs / 2,
+    padding: spacing.sm,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  errorFeedback: {
+    backgroundColor: colors.error[50],
+    borderColor: colors.error[100],
+  },
+  successFeedback: {
+    backgroundColor: colors.success[50],
+    borderColor: colors.success[100],
+  },
+  feedbackText: {
+    flex: 1,
+    fontFamily: fonts.semibold,
+    fontSize: 13,
+    lineHeight: 20,
+    textAlign: 'right',
+    writingDirection: 'rtl',
+  },
+  successText: {
+    color: colors.success[700],
+  },
+  passwordHint: {
+    fontFamily: fonts.regular,
+    fontSize: 12,
+    lineHeight: 18,
+    color: colors.neutral[600],
+    textAlign: 'right',
+    writingDirection: 'rtl',
+  },
+  resendLink: {
+    alignSelf: 'center',
+    paddingVertical: spacing.xs / 2,
   },
   submitButton: {
     height: 52,

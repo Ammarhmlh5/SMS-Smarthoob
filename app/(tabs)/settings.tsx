@@ -16,6 +16,7 @@ import {
   Bot,
   CircleCheck,
   CircleDashed,
+  CreditCard,
   Database,
   Globe,
   LogOut,
@@ -26,6 +27,7 @@ import {
   Trash2,
   User,
 } from 'lucide-react-native';
+import * as WebBrowser from 'expo-web-browser';
 import { ConnectionCard } from '@/components/ConnectionCard';
 import { ConnectionForm } from '@/components/ConnectionForm';
 import { SendingPreferencesForm } from '@/components/SendingPreferencesForm';
@@ -36,6 +38,7 @@ import { checkHealth, setApiBaseUrl } from '@/lib/api';
 import { isLocalApiConfigured, supabase } from '@/lib/supabase';
 import { loadSettings, saveApiBaseUrl, DEFAULT_SETTINGS } from '@/lib/settingsStore';
 import type { AppSettings } from '@/lib/settingsStore';
+import { invokeBilling, type BillingPlan, type BillingSubscription } from '@/lib/billing';
 import { colors, fonts, spacing } from '@/constants/theme';
 
 type FormState = { mode: 'closed' } | { mode: 'create' } | { mode: 'edit'; connection: GatewayConnection };
@@ -60,6 +63,13 @@ export default function SettingsScreen() {
 
   // ─── إعدادات التطبيق المحلية ─────────────────────────────────────────────────
   const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+
+  // ─── الاشتراكات والبوابة ──────────────────────────────────────────────────
+  const [billingPlans, setBillingPlans] = useState<BillingPlan[]>([]);
+  const [billingSubscription, setBillingSubscription] = useState<BillingSubscription>(null);
+  const [billingLoading, setBillingLoading] = useState(true);
+  const [billingBusy, setBillingBusy] = useState(false);
+  const [billingError, setBillingError] = useState<string | null>(null);
 
   // ─── المزامنة ────────────────────────────────────────────────────────────────
   const [pendingSyncCount, setPendingSyncCount] = useState<number>(0);
@@ -100,6 +110,22 @@ export default function SettingsScreen() {
       })
       .finally(() => setGatewayLoading(false));
 
+    const billingTask = invokeBilling<{
+      plans: BillingPlan[];
+      subscription: BillingSubscription;
+    }>('status')
+      .then((billing) => {
+        setBillingPlans(billing.plans);
+        setBillingSubscription(billing.subscription);
+        setBillingError(null);
+      })
+      .catch((error: unknown) => {
+        setBillingPlans([]);
+        setBillingSubscription(null);
+        setBillingError(error instanceof Error ? error.message : 'تعذر تحميل اشتراكك.');
+      })
+      .finally(() => setBillingLoading(false));
+
     const [localSettingsResult, userResult] = await Promise.allSettled([
       loadSettings(),
       supabase.auth.getUser(),
@@ -136,6 +162,7 @@ export default function SettingsScreen() {
     await refreshSyncCount();
     setLoading(false);
     await gatewayTask;
+    await billingTask;
   }, [refreshSyncCount]);
 
   useEffect(() => {
@@ -232,6 +259,43 @@ export default function SettingsScreen() {
         },
       ]
     );
+  };
+
+  // ─── معالجات الاشتراك والدفع ────────────────────────────────────────────────
+
+  const openBillingUrl = async (url: string) => {
+    if (Platform.OS === 'web') {
+      window.location.assign(url);
+      return;
+    }
+    await WebBrowser.openBrowserAsync(url);
+    await load();
+  };
+
+  const handleSubscribe = async (planId: string, provider: 'stripe' | 'paypal') => {
+    setBillingBusy(true);
+    setBillingError(null);
+    try {
+      const result = await invokeBilling<{ url: string }>('checkout', { planId, provider });
+      await openBillingUrl(result.url);
+    } catch (error) {
+      setBillingError(error instanceof Error ? error.message : 'تعذر بدء عملية الاشتراك.');
+    } finally {
+      setBillingBusy(false);
+    }
+  };
+
+  const handleBillingPortal = async () => {
+    setBillingBusy(true);
+    setBillingError(null);
+    try {
+      const result = await invokeBilling<{ url: string }>('portal');
+      await openBillingUrl(result.url);
+    } catch (error) {
+      setBillingError(error instanceof Error ? error.message : 'تعذر فتح إدارة الاشتراك.');
+    } finally {
+      setBillingBusy(false);
+    }
   };
 
   // ─── معالجات خادم الذكاء الاصطناعي ──────────────────────────────────────────
@@ -374,6 +438,137 @@ export default function SettingsScreen() {
                   {signOutError}
                 </Text>
               ) : null}
+            </View>
+
+            {/* ── بطاقة الاشتراك والباقات ── */}
+            <View style={styles.card}>
+              <View style={styles.sectionHeaderRow}>
+                <View style={styles.sectionTitleGroup}>
+                  <CreditCard size={20} color={colors.primary[700]} strokeWidth={2} />
+                  <Text style={styles.sectionTitle}>الباقة والاشتراك الشهري</Text>
+                </View>
+              </View>
+
+              {billingLoading ? (
+                <View style={styles.centered}>
+                  <ActivityIndicator color={colors.primary[700]} />
+                  <Text style={styles.loadingText}>جارٍ تحميل الباقات…</Text>
+                </View>
+              ) : (
+                <>
+                  {billingError ? (
+                    <Text accessibilityRole="alert" style={styles.errorText}>{billingError}</Text>
+                  ) : null}
+
+                  {billingSubscription?.status === 'active' ? (
+                    <View style={[styles.statusRow, styles.statusOk]}>
+                      <CircleCheck size={18} color={colors.success[600]} strokeWidth={2} />
+                      <Text style={styles.statusText}>
+                        اشتراك نشط
+                        {billingSubscription.cancel_at_period_end ? ' — سينتهي عند نهاية الفترة' : ''}
+                      </Text>
+                    </View>
+                  ) : billingSubscription?.status === 'pending' ? (
+                    <View style={[styles.statusRow, styles.statusPending]}>
+                      <CircleDashed size={18} color={colors.warning[600]} strokeWidth={2} />
+                      <Text style={styles.statusText}>اشتراكك بانتظار الدفع — أكمل الدفع لتفعيل الباقة</Text>
+                    </View>
+                  ) : billingSubscription?.status === 'past_due' ? (
+                    <View style={[styles.statusRow, styles.statusPending]}>
+                      <CircleDashed size={18} color={colors.warning[600]} strokeWidth={2} />
+                      <Text style={styles.statusText}>تعذر تحصيل دفعة الاشتراك — حدّث وسيلة الدفع</Text>
+                    </View>
+                  ) : billingSubscription?.status === 'cancelled' || billingSubscription?.status === 'expired' ? (
+                    <View style={[styles.statusRow, styles.statusPending]}>
+                      <CircleDashed size={18} color={colors.warning[600]} strokeWidth={2} />
+                      <Text style={styles.statusText}>اشتراكك ملغي أو منتهي — اختر باقة لإعادة الاشتراك</Text>
+                    </View>
+                  ) : (
+                    <View style={[styles.statusRow, styles.statusPending]}>
+                      <CircleDashed size={18} color={colors.warning[600]} strokeWidth={2} />
+                      <Text style={styles.statusText}>لا يوجد اشتراك نشط حالياً</Text>
+                    </View>
+                  )}
+
+                  {billingPlans.map((plan) => {
+                    const active =
+                      (billingSubscription?.status === 'active' || billingSubscription?.status === 'past_due') &&
+                      billingSubscription.plan_id === plan.id;
+                    const price = plan.monthly_price_cents === null
+                      ? null
+                      : (plan.monthly_price_cents / 100).toLocaleString('en-US', {
+                          style: 'currency',
+                          currency: 'USD',
+                          maximumFractionDigits: 2,
+                        });
+                    return (
+                      <View key={plan.id} style={[styles.planRow, active && styles.planRowActive]}>
+                        <View style={styles.planTextBlock}>
+                          <Text style={styles.planName}>{plan.name}</Text>
+                          {plan.description ? (
+                            <Text style={styles.planDescription}>{plan.description}</Text>
+                          ) : null}
+                          {price ? <Text style={styles.planPrice}>{price} شهرياً</Text> : null}
+                        </View>
+                        {active && billingSubscription?.provider === 'stripe' && billingSubscription.provider_customer_id ? (
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel="إدارة الاشتراك"
+                            onPress={handleBillingPortal}
+                            disabled={billingBusy}
+                            style={({ pressed }) => [styles.planButton, pressed && styles.pressed, billingBusy && styles.disabled]}
+                          >
+                            {billingBusy
+                              ? <ActivityIndicator color={colors.primary[700]} size="small" />
+                              : <Text style={styles.planButtonText}>إدارة الاشتراك</Text>}
+                          </Pressable>
+                        ) : billingSubscription?.status === 'active' || billingSubscription?.status === 'past_due' ? (
+                          <Text style={styles.planButtonText}>
+                            {billingSubscription.provider === 'paypal' ? 'إدارة من حساب PayPal' : 'اشتراك قائم'}
+                          </Text>
+                        ) : (
+                          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel={`الاشتراك في ${plan.name} عبر Stripe`}
+                              onPress={() => void handleSubscribe(plan.id, 'stripe')}
+                              disabled={billingBusy || !plan.stripe_price_id}
+                              style={({ pressed }) => [
+                                styles.planButton,
+                                pressed && styles.pressed,
+                                (billingBusy || !plan.stripe_price_id) && styles.disabled,
+                              ]}
+                            >
+                              {billingBusy
+                                ? <ActivityIndicator color={colors.primary[700]} size="small" />
+                                : <Text style={styles.planButtonText}>Stripe</Text>}
+                            </Pressable>
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel={`الاشتراك في ${plan.name} عبر PayPal`}
+                              onPress={() => void handleSubscribe(plan.id, 'paypal')}
+                              disabled={billingBusy || !plan.paypal_plan_id}
+                              style={({ pressed }) => [
+                                styles.planButton,
+                                pressed && styles.pressed,
+                                (billingBusy || !plan.paypal_plan_id) && styles.disabled,
+                              ]}
+                            >
+                              {billingBusy
+                                ? <ActivityIndicator color={colors.primary[700]} size="small" />
+                                : <Text style={styles.planButtonText}>PayPal</Text>}
+                            </Pressable>
+                          </View>
+                        )}
+                      </View>
+                    );
+                  })}
+
+                  {billingPlans.length === 0 && !billingError ? (
+                    <Text style={styles.cardDescription}>لم تُنشأ باقات اشتراك نشطة بعد.</Text>
+                  ) : null}
+                </>
+              )}
             </View>
 
             {/* ── 1. إدارة بوابات الإرسال ── */}
@@ -748,6 +943,65 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: colors.error[700],
     textAlign: 'right',
+    writingDirection: 'rtl',
+  },
+  planRow: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.xs,
+    padding: spacing.xs,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.neutral[200],
+    backgroundColor: colors.neutral[0],
+  },
+  planRowActive: {
+    borderColor: colors.primary[300],
+    backgroundColor: colors.primary[50],
+  },
+  planTextBlock: {
+    flex: 1,
+    alignItems: 'flex-end',
+    gap: 2,
+  },
+  planName: {
+    fontFamily: fonts.bold,
+    fontSize: 16,
+    color: colors.neutral[900],
+    textAlign: 'right',
+    writingDirection: 'rtl',
+  },
+  planDescription: {
+    fontFamily: fonts.regular,
+    fontSize: 12,
+    lineHeight: 18,
+    color: colors.neutral[500],
+    textAlign: 'right',
+    writingDirection: 'rtl',
+  },
+  planPrice: {
+    fontFamily: fonts.semibold,
+    fontSize: 13,
+    color: colors.primary[700],
+    textAlign: 'right',
+  },
+  planButton: {
+    minWidth: 96,
+    minHeight: 38,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.primary[300],
+    backgroundColor: colors.primary[50],
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.xs,
+  },
+  planButtonText: {
+    fontFamily: fonts.semibold,
+    fontSize: 13,
+    color: colors.primary[700],
+    textAlign: 'center',
     writingDirection: 'rtl',
   },
   // ─── رأس الأقسام ─────────────────────────────────────────────────────────────

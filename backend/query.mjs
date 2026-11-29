@@ -36,6 +36,7 @@ const TABLE_COLUMNS = {
     'title',
     'body',
     'variable_mappings',
+    'is_default',
     'user_id',
     'created_at',
     'updated_at',

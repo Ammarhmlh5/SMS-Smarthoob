@@ -58,6 +58,7 @@ export type ExtractedColumn = {
 
 type TemplateFormProps = {
   template: MessageTemplate | null;
+  isSystemAdmin?: boolean;
   initialValues?: {
     title: string;
     body: string;
@@ -94,7 +95,13 @@ function validate(title: string, body: string): string | null {
   return null;
 }
 
-export function TemplateForm({ template, initialValues, onSaved, onCancel }: TemplateFormProps) {
+export function TemplateForm({
+  template,
+  isSystemAdmin = false,
+  initialValues,
+  onSaved,
+  onCancel,
+}: TemplateFormProps) {
   const isEdit = template !== null;
 
   // الخطوات: step1_info (الاسم والمستند) | step2_message (نص الرسالة وقائمة الأعمدة المستخرجة)
@@ -104,6 +111,7 @@ export function TemplateForm({ template, initialValues, onSaved, onCancel }: Tem
 
   const [title, setTitle] = useState(template?.title ?? initialValues?.title ?? '');
   const [body, setBody] = useState(template?.body ?? initialValues?.body ?? '');
+  const [isDefault, setIsDefault] = useState(template?.is_default ?? false);
   const [importedFileName, setImportedFileName] = useState<string | null>(null);
   const [pickedDocument, setPickedDocument] = useState<PickedDocument | null>(null);
   const [pdfTextDocument, setPdfTextDocument] = useState<PdfTextDocument | null>(null);
@@ -359,6 +367,7 @@ export function TemplateForm({ template, initialValues, onSaved, onCancel }: Tem
         title: title.trim(),
         body: body.trim(),
         variable_mappings: activeMappings,
+        ...(isSystemAdmin ? { is_default: isDefault } : {}),
       };
       const saved = template
         ? await updateTemplate(template.id, input)
@@ -553,6 +562,28 @@ export function TemplateForm({ template, initialValues, onSaved, onCancel }: Tem
               </View>
             ) : null}
           </View>
+
+          {isSystemAdmin ? (
+            <Pressable
+              accessibilityRole="checkbox"
+              accessibilityLabel="إتاحة القالب لجميع المستخدمين النشطين كقالب افتراضي"
+              accessibilityState={{ checked: isDefault }}
+              onPress={() => setIsDefault((value) => !value)}
+              style={localStyles.adminDefaultToggle}
+            >
+              {isDefault ? (
+                <CheckSquare size={20} color={colors.primary[700]} />
+              ) : (
+                <Square size={20} color={colors.neutral[500]} />
+              )}
+              <View style={localStyles.adminDefaultCopy}>
+                <Text style={localStyles.adminDefaultTitle}>قالب افتراضي مشترك</Text>
+                <Text style={localStyles.adminDefaultHint}>
+                  يظهر للحسابات النشطة، ولا يمكنهم تعديله أو حذفه.
+                </Text>
+              </View>
+            </Pressable>
+          ) : null}
 
           {pickedDocument?.name.toLowerCase().endsWith('.pdf') ? (
             <View style={localStyles.documentPreviewSection}>
@@ -1085,6 +1116,35 @@ const localStyles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.neutral[200],
     flexWrap: 'wrap',
+  },
+  adminDefaultToggle: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: spacing.sm,
+    padding: spacing.sm,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.primary[200],
+    backgroundColor: colors.primary[50],
+  },
+  adminDefaultCopy: {
+    flex: 1,
+    alignItems: 'flex-end',
+    gap: 2,
+  },
+  adminDefaultTitle: {
+    fontFamily: fonts.semibold,
+    fontSize: 14,
+    color: colors.neutral[900],
+    textAlign: 'right',
+  },
+  adminDefaultHint: {
+    fontFamily: fonts.regular,
+    fontSize: 12,
+    lineHeight: 18,
+    color: colors.neutral[700],
+    textAlign: 'right',
+    writingDirection: 'rtl',
   },
   summaryItem: {
     flexDirection: 'row-reverse',

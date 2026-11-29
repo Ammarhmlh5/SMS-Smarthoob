@@ -1,4 +1,4 @@
-import { normalizeSmsPhone } from './phoneNumber';
+import { normalizeSmsPhone } from './phoneNumber.ts';
 
 export type DocumentCampaignRecipient = {
   phone: string;

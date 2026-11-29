@@ -1,18 +1,31 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { isLocalApiConfigured, isSupabaseConfigured, supabase } from '@/lib/supabase';
+import { getMyAccountAccess, type MyAccountAccess } from '@/lib/accountAccess';
 
 type AuthContextValue = {
   session: Session | null;
   loading: boolean;
+  accountAccess: MyAccountAccess | null;
+  accessError: string | null;
+  refreshAccess: () => Promise<void>;
 };
 
-const AuthContext = createContext<AuthContextValue>({ session: null, loading: true });
+const AuthContext = createContext<AuthContextValue>({
+  session: null,
+  loading: true,
+  accountAccess: null,
+  accessError: null,
+  refreshAccess: async () => {},
+});
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
+  const [accessLoading, setAccessLoading] = useState(false);
+  const [accountAccess, setAccountAccess] = useState<MyAccountAccess | null>(null);
+  const [accessError, setAccessError] = useState<string | null>(null);
 
   useEffect(() => {
     const { data: subscription } = supabase.auth.onAuthStateChange((_event, newSession) => {
@@ -48,7 +61,41 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const value = useMemo(() => ({ session, loading }), [session, loading]);
+  const refreshAccess = useCallback(async () => {
+    if (!session) {
+      setAccountAccess(null);
+      setAccessError(null);
+      setAccessLoading(false);
+      return;
+    }
+
+    setAccessLoading(true);
+    setAccessError(null);
+    try {
+      setAccountAccess(await getMyAccountAccess());
+    } catch (error) {
+      console.error('Unable to verify the current account access:', error);
+      setAccountAccess(null);
+      setAccessError('تعذر التحقق من صلاحية الحساب. تحقق من اتصالك أو تواصل مع مدير النظام.');
+    } finally {
+      setAccessLoading(false);
+    }
+  }, [session]);
+
+  useEffect(() => {
+    void refreshAccess();
+  }, [refreshAccess]);
+
+  const value = useMemo(
+    () => ({
+      session,
+      loading: loading || accessLoading,
+      accountAccess,
+      accessError,
+      refreshAccess,
+    }),
+    [session, loading, accessLoading, accountAccess, accessError, refreshAccess],
+  );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

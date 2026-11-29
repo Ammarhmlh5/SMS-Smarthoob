@@ -28,6 +28,20 @@ test('select queries restrict rows to the local user and bind filter values', ()
   assert.deepEqual(query.values, ["Hello' OR 1=1", LOCAL_USER_ID]);
 });
 
+test('default template queries are allowlisted and remain scoped to the local owner', () => {
+  const query = buildPostgrestQuery({
+    table: 'message_templates',
+    method: 'GET',
+    searchParams: params('select=id,is_default&is_default=eq.true'),
+  });
+
+  assert.equal(
+    query.text,
+    'SELECT "id", "is_default" FROM "public"."message_templates" WHERE "is_default" = $1 AND "user_id" = $2',
+  );
+  assert.deepEqual(query.values, ['true', LOCAL_USER_ID]);
+});
+
 test('upserts assign the local owner and only update allowlisted columns', () => {
   const query = buildPostgrestQuery({
     table: 'message_templates',
