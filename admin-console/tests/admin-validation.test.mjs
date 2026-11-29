@@ -65,3 +65,11 @@ test('allows local development origins only for a local Supabase URL', () => {
   assert.equal(localOrigins.has('http://localhost:5173'), true);
   assert.equal(localOrigins.has('http://127.0.0.1:5173'), true);
 });
+
+test('rejects malformed and credential-bearing configured admin origins', () => {
+  const origins = resolveAllowedOrigins(
+    'javascript:alert(1),https://admin.example.com/path,https://user:pass@admin.example.com,https://admin.example.com/',
+    'https://project.supabase.co',
+  );
+  assert.deepEqual([...origins], ['https://admin.example.com']);
+});

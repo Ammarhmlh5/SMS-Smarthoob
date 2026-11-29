@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   canAdminPerform,
   getAdminActionDenial,
   getAdminPolicySnapshot,
+  getAccountStatusAuthTransition,
   isAdminRole,
 } from '../../supabase/functions/admin-api/adminPolicy.mjs';
 
@@ -123,4 +127,42 @@ test('requires MFA for every action except checking authentication status', () =
   assert.equal(getAdminActionDenial('audit_reader', 'accounts.list', false), 'mfa');
   assert.equal(getAdminActionDenial('audit_reader', 'accounts.list', true), 'role');
   assert.equal(getAdminActionDenial('unknown', 'auth.status', false), 'role');
+});
+
+test('final migration removes legacy authenticated and public admin RPC access', () => {
+  const testDirectory = path.dirname(fileURLToPath(import.meta.url));
+  const migrationPath = path.resolve(
+    testDirectory,
+    '../../supabase/migrations/20261129213000_harden_admin_rpc_access.sql',
+  );
+  const migration = fs.readFileSync(migrationPath, 'utf8');
+
+  assert.match(
+    migration,
+    /REVOKE ALL ON FUNCTION public\.admin_save_subscription_for_current_admin[\s\S]*FROM PUBLIC, anon, authenticated, service_role/,
+  );
+  assert.doesNotMatch(
+    migration,
+    /GRANT EXECUTE ON FUNCTION public\.admin_save_subscription_for_current_admin[\s\S]*authenticated/,
+  );
+  assert.match(
+    migration,
+    /REVOKE ALL ON FUNCTION public\.ensure_pending_subscription\(uuid\)[\s\S]*FROM PUBLIC, anon, authenticated/,
+  );
+  assert.match(
+    migration,
+    /GRANT EXECUTE ON FUNCTION public\.ensure_pending_subscription\(uuid\) TO service_role/,
+  );
+});
+
+test('account status changes reverse Auth ban state when database update fails', () => {
+  assert.deepEqual(
+    getAccountStatusAuthTransition('suspended'),
+    { banDuration: '876000h', rollbackBanDuration: 'none' },
+  );
+  assert.deepEqual(
+    getAccountStatusAuthTransition('active'),
+    { banDuration: 'none', rollbackBanDuration: '876000h' },
+  );
+  assert.throws(() => getAccountStatusAuthTransition('invalid'), /Unsupported account status/);
 });

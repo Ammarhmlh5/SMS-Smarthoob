@@ -1,6 +1,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import {
   getAdminActionDenial,
+  getAccountStatusAuthTransition,
   isAdminRole,
 } from './adminPolicy.mjs';
 import {
@@ -124,6 +125,9 @@ function jsonResponse(
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+      'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
       ...(origin && allowedOrigins.has(origin)
         ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' }
         : {}),
@@ -140,6 +144,9 @@ function corsHeaders(origin: string | null): HeadersInit {
     'Access-Control-Allow-Headers':
       'authorization, apikey, content-type, x-client-info, x-supabase-api-version',
     'Access-Control-Max-Age': '600',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
   };
 }
 
@@ -659,12 +666,17 @@ async function handleAction(
         p_reason: reason,
       });
 
-    if (status === 'suspended') {
+    const transition = getAccountStatusAuthTransition(status);
+    await updateAuthBan(transition.banDuration);
+    try {
       await updateControl();
-      await updateAuthBan('876000h');
-    } else {
-      await updateControl();
-      await updateAuthBan('none');
+    } catch (error) {
+      try {
+        await updateAuthBan(transition.rollbackBanDuration);
+      } catch (rollbackError) {
+        console.error('Unable to roll back account auth state:', rollbackError);
+      }
+      throw error;
     }
     return { userId: targetUserId, status };
   }

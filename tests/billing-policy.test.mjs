@@ -8,6 +8,10 @@ import {
   providerTimestampFilter,
   readBoundedBody,
   RequestBodyTooLargeError,
+  createWebhookClaimSet,
+  isSafeBillingCurrency,
+  parseSafeBillingMinorUnits,
+  parseSafeBillingCents,
   shouldRetryUnlinkedStripeSubscription,
   verifyStripeSignature,
 } from '../supabase/functions/billing-api/billingPolicy.mjs';
@@ -63,6 +67,40 @@ test('retries linked Stripe subscription metadata until the subscription row exi
   assert.equal(shouldRetryUnlinkedStripeSubscription({ supabase_user_id: '  ' }, null), false);
   assert.equal(shouldRetryUnlinkedStripeSubscription({}, null), false);
   assert.equal(shouldRetryUnlinkedStripeSubscription({ supabase_user_id: 'user-id' }, { status: 'active' }), false);
+});
+
+test('deduplicates concurrent provider events by provider and event identifier', () => {
+  const claims = createWebhookClaimSet([
+    { provider: 'stripe', eventId: 'evt_concurrent' },
+  ]);
+  assert.equal(claims.has('stripe:evt_concurrent'), true);
+  assert.equal(claims.has('paypal:evt_concurrent'), false);
+  assert.equal(claims.has('stripe:evt_other'), false);
+});
+
+test('accepts only normalized three-letter billing currencies', () => {
+  assert.equal(isSafeBillingCurrency('usd'), true);
+  assert.equal(isSafeBillingCurrency('SAR'), false);
+  assert.equal(isSafeBillingCurrency('us'), false);
+  assert.equal(isSafeBillingCurrency('usd<script>'), false);
+  assert.equal(isSafeBillingCurrency(null), false);
+});
+
+test('rejects unsafe or negative billing amounts before converting to cents', () => {
+  assert.equal(parseSafeBillingMinorUnits(9.99), 999);
+  assert.equal(parseSafeBillingMinorUnits(0), 0);
+  assert.equal(parseSafeBillingMinorUnits(-1), null);
+  assert.equal(parseSafeBillingMinorUnits(Infinity), null);
+  assert.equal(parseSafeBillingMinorUnits(Number.MAX_SAFE_INTEGER), null);
+  assert.equal(parseSafeBillingMinorUnits(0.001), null);
+});
+
+test('accepts only safe non-negative Stripe minor-unit cents', () => {
+  assert.equal(parseSafeBillingCents(999), 999);
+  assert.equal(parseSafeBillingCents(0), 0);
+  assert.equal(parseSafeBillingCents(-1), null);
+  assert.equal(parseSafeBillingCents(1.5), null);
+  assert.equal(parseSafeBillingCents(2_147_483_648), null);
 });
 
 test('reads request bodies within the byte limit, including multibyte text', async () => {

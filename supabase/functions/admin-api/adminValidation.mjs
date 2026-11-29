@@ -17,7 +17,26 @@ export function resolveAllowedOrigins(configuredOrigins, supabaseUrl) {
     origins.add('http://localhost:5173');
     origins.add('http://127.0.0.1:5173');
   }
-  return origins;
+  return new Set(
+    [...origins].flatMap((origin) => {
+      try {
+        const parsed = new URL(origin);
+        if (
+          (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+          parsed.username === '' &&
+          parsed.password === '' &&
+          parsed.pathname === '/' &&
+          parsed.search === '' &&
+          parsed.hash === ''
+        ) {
+          return [parsed.origin];
+        }
+      } catch {
+        // Ignore malformed origins instead of exposing a permissive wildcard.
+      }
+      return [];
+    }),
+  );
 }
 
 export function parsePagination(

@@ -6,6 +6,9 @@ import {
   providerTimestampFilter,
   readBoundedBody,
   RequestBodyTooLargeError,
+  isSafeBillingCurrency,
+  parseSafeBillingMinorUnits,
+  parseSafeBillingCents,
   shouldRetryUnlinkedStripeSubscription,
   verifyStripeSignature,
 } from './billingPolicy.mjs';
@@ -108,30 +111,34 @@ function requireDatabaseSuccess(error: { message: string } | null, operation: st
   throw new RequestError('تعذر تحديث الاشتراك. سيُعاد التحقق تلقائياً؛ حاول لاحقاً.', 503);
 }
 
-async function hasProcessedWebhookEvent(provider: 'stripe' | 'paypal', eventId: string): Promise<boolean> {
-  const { data, error } = await service.from('billing_webhook_events')
-    .select('provider_event_id')
-    .eq('provider', provider)
-    .eq('provider_event_id', eventId)
-    .maybeSingle();
-  requireDatabaseSuccess(error, 'Webhook event lookup');
-  return Boolean(data);
-}
-
-async function recordWebhookEvent(
+async function claimWebhookEvent(
   provider: 'stripe' | 'paypal',
   eventId: string,
   eventType: string,
   eventCreatedAt: string,
-): Promise<void> {
+): Promise<boolean> {
   const { error } = await service.from('billing_webhook_events').insert({
     provider,
     provider_event_id: eventId,
     event_type: eventType,
     event_created_at: eventCreatedAt,
   });
-  if (error?.code === '23505') return;
+  if (error?.code === '23505') return false;
   requireDatabaseSuccess(error, 'Webhook event record');
+  return true;
+}
+
+async function releaseWebhookEvent(
+  provider: 'stripe' | 'paypal',
+  eventId: string,
+): Promise<void> {
+  const { error } = await service.from('billing_webhook_events')
+    .delete()
+    .eq('provider', provider)
+    .eq('provider_event_id', eventId);
+  if (error) {
+    console.error('Unable to release failed webhook event claim:', provider, eventId, error);
+  }
 }
 
 function getInvoiceSubscriptionId(invoice: JsonRecord): string | null {
@@ -341,6 +348,12 @@ async function handlePayPalWebhook(event: JsonRecord, eventCreatedAt: string): P
     const amountObject = isRecord(resource.amount) ? resource.amount : {};
     const amountValue = amountObject.value ?? amountObject.total ?? amountObject.amount;
     const amountNumber = typeof amountValue === 'string' ? Number(amountValue) : amountValue;
+    const amountCents = typeof amountNumber === 'number'
+      ? parseSafeBillingMinorUnits(amountNumber)
+      : null;
+    if (amountValue !== undefined && amountCents === null) {
+      throw new RequestError('PayPal payment amount is invalid.', 400);
+    }
     const paid = eventType === 'BILLING.SUBSCRIPTION.PAYMENT.COMPLETED' ||
       eventType === 'PAYMENT.SALE.COMPLETED';
     const paymentId = typeof resource.id === 'string' ? resource.id : null;
@@ -351,9 +364,7 @@ async function handlePayPalWebhook(event: JsonRecord, eventCreatedAt: string): P
       provider_payment_id: paymentId,
       provider_event_id: eventId,
       provider_event_created_at: eventCreatedAt,
-      amount_cents: typeof amountNumber === 'number' && Number.isFinite(amountNumber)
-        ? Math.round(amountNumber * 100)
-        : null,
+      amount_cents: amountCents,
       currency: typeof amountObject.currency_code === 'string'
         ? amountObject.currency_code.toLowerCase()
         : typeof amountObject.currency === 'string'
@@ -403,6 +414,8 @@ async function getAuthenticatedUser(req: Request) {
 Deno.serve(async (req) => {
   const origin = req.headers.get('Origin');
   const headers = corsHeaders(origin);
+  let claimedProvider: 'stripe' | 'paypal' | null = null;
+  let claimedEventId: string | null = null;
 
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers });
   if (req.method !== 'POST') return new Response(JSON.stringify({ error: 'Method not allowed.' }), { status: 405, headers });
@@ -431,12 +444,13 @@ Deno.serve(async (req) => {
       if (!eventType || eventType.length > 255 || !eventId || eventId.length > 255 || !eventCreatedAt) {
         throw new RequestError('Invalid Stripe webhook event metadata.', 400);
       }
-      if (await hasProcessedWebhookEvent('stripe', eventId)) {
+      if (!(await claimWebhookEvent('stripe', eventId, eventType, eventCreatedAt))) {
         return new Response(JSON.stringify({ received: true }), { status: 200, headers });
       }
+      claimedProvider = 'stripe';
+      claimedEventId = eventId;
       const eventData = isRecord(event.data) && isRecord(event.data.object) ? event.data.object : null;
       if (!eventData) {
-        await recordWebhookEvent('stripe', eventId, eventType, eventCreatedAt);
         return new Response(JSON.stringify({ received: true }), { status: 200, headers });
       }
 
@@ -513,6 +527,16 @@ Deno.serve(async (req) => {
         const invoiceId = typeof eventData.id === 'string' ? eventData.id : null;
         const customerId = typeof eventData.customer === 'string' ? eventData.customer : null;
         const subscriptionId = getInvoiceSubscriptionId(eventData);
+        const invoiceCurrency = typeof eventData.currency === 'string'
+          ? eventData.currency.toLowerCase()
+          : null;
+        if (invoiceCurrency !== null && !isSafeBillingCurrency(invoiceCurrency)) {
+          throw new RequestError('Stripe invoice currency is invalid.', 400);
+        }
+        const invoiceAmountCents = parseSafeBillingCents(eventData.amount_paid);
+        if (eventData.amount_paid !== undefined && eventData.amount_paid !== null && invoiceAmountCents === null) {
+          throw new RequestError('Stripe invoice amount is invalid.', 400);
+        }
         const paidAt = eventType === 'invoice.paid' && isRecord(eventData.status_transitions)
           ? eventData.status_transitions.paid_at
           : null;
@@ -537,8 +561,8 @@ Deno.serve(async (req) => {
           p_invoice_id: invoiceId,
           p_event_id: eventId,
           p_event_created_at: eventCreatedAt,
-          p_amount_cents: typeof eventData.amount_paid === 'number' ? eventData.amount_paid : null,
-          p_currency: typeof eventData.currency === 'string' ? eventData.currency : null,
+          p_amount_cents: invoiceAmountCents,
+          p_currency: invoiceCurrency,
           p_status: eventType === 'invoice.paid' ? 'paid' : 'failed',
           p_paid_at: typeof paidAt === 'number' ? new Date(paidAt * 1000).toISOString() : null,
           p_raw: {
@@ -568,7 +592,6 @@ Deno.serve(async (req) => {
         }
       }
 
-      await recordWebhookEvent('stripe', eventId, eventType, eventCreatedAt);
       return new Response(JSON.stringify({ received: true }), { status: 200, headers });
     }
 
@@ -591,11 +614,12 @@ Deno.serve(async (req) => {
       ) {
         throw new RequestError('Invalid PayPal webhook event metadata.', 400);
       }
-      if (await hasProcessedWebhookEvent('paypal', eventId)) {
+      if (!(await claimWebhookEvent('paypal', eventId, eventType, eventCreatedAt))) {
         return new Response(JSON.stringify({ received: true }), { status: 200, headers });
       }
+      claimedProvider = 'paypal';
+      claimedEventId = eventId;
       await handlePayPalWebhook(event, eventCreatedAt);
-      await recordWebhookEvent('paypal', eventId, eventType, eventCreatedAt);
       return new Response(JSON.stringify({ received: true }), { status: 200, headers });
     }
 
@@ -761,6 +785,9 @@ Deno.serve(async (req) => {
 
     throw new RequestError('Unknown billing action.', 400);
   } catch (error) {
+    if (claimedProvider && claimedEventId) {
+      await releaseWebhookEvent(claimedProvider, claimedEventId);
+    }
     const billingError = asError(error);
     return new Response(JSON.stringify({ error: billingError.message }), {
       status: billingError.status,

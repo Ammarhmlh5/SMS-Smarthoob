@@ -55,3 +55,17 @@ export function getAdminActionDenial(role, action, mfaVerified) {
   if (action !== 'auth.status' && mfaVerified !== true) return 'mfa';
   return canAdminPerform(role, action) ? null : 'role';
 }
+
+/**
+ * @param {'active' | 'suspended'} status
+ * @returns {{banDuration: '876000h' | 'none', rollbackBanDuration: '876000h' | 'none'}}
+ */
+export function getAccountStatusAuthTransition(status) {
+  if (status === 'suspended') {
+    return { banDuration: '876000h', rollbackBanDuration: 'none' };
+  }
+  if (status === 'active') {
+    return { banDuration: 'none', rollbackBanDuration: '876000h' };
+  }
+  throw new RangeError('Unsupported account status.');
+}

@@ -32,6 +32,40 @@ export function shouldRetryUnlinkedStripeSubscription(metadata, linkedSubscripti
     metadata.supabase_user_id.trim().length > 0;
 }
 
+/** @param {Array<{provider: string, eventId: string}>} claims */
+export function createWebhookClaimSet(claims) {
+  const claimed = new Set();
+  for (const claim of claims) {
+    claimed.add(`${claim.provider}:${claim.eventId}`);
+  }
+  return claimed;
+}
+
+/** @param {unknown} value */
+export function isSafeBillingCurrency(value) {
+  return typeof value === 'string' && /^[a-z]{3}$/.test(value);
+}
+
+/** @param {unknown} majorAmount */
+export function parseSafeBillingMinorUnits(majorAmount) {
+  if (typeof majorAmount !== 'number' || !Number.isFinite(majorAmount) || majorAmount < 0) {
+    return null;
+  }
+  const minor = Math.round(majorAmount * 100);
+  if (!Number.isSafeInteger(minor) || minor > 2_147_483_647) return null;
+  if (Math.abs(majorAmount * 100 - minor) > 0.000001) return null;
+  return minor;
+}
+
+/** @param {unknown} cents */
+export function parseSafeBillingCents(cents) {
+  return Number.isSafeInteger(cents) &&
+    cents >= 0 &&
+    cents <= 2_147_483_647
+    ? cents
+    : null;
+}
+
 /** @param {string} timestamp */
 export function providerTimestampFilter(timestamp) {
   const milliseconds = Date.parse(timestamp);

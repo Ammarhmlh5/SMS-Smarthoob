@@ -35,7 +35,9 @@ export function LoginPage() {
     const { data: factors, error: factorsError } = await supabase.auth.mfa.listFactors();
     if (factorsError) throw factorsError;
 
-    const verifiedTotp = factors.totp[0];
+    const verifiedTotp = factors.totp.find((factor) =>
+      factor.status === 'verified' && typeof factor.id === 'string' && factor.id.length > 0
+    );
     if (verifiedTotp) {
       const { data: challenge, error: challengeError } = await supabase.auth.mfa.challenge({
         factorId: verifiedTotp.id,

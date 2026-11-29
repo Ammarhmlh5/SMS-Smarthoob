@@ -5,7 +5,6 @@ export type GatewayConnection = {
   id: string;
   endpoint_url: string;
   sender_name: string;
-  api_key: string;
   created_at: string;
   updated_at: string;
 };
@@ -22,7 +21,7 @@ export type GatewaySettings = {
 export type ConnectionInput = {
   endpoint_url: string;
   sender_name: string;
-  api_key: string;
+  api_key?: string;
 };
 
 export type ConnectionTestResult = {
@@ -39,7 +38,7 @@ type PreferenceRow = {
   updated_at: string;
 };
 
-const CONNECTION_COLUMNS = 'id, endpoint_url, sender_name, api_key, created_at, updated_at';
+const CONNECTION_COLUMNS = 'id, endpoint_url, sender_name, created_at, updated_at';
 const PREFERENCE_COLUMNS = 'default_connection_id, batch_size, max_retries, updated_at';
 const LEGACY_PREFERENCE_COLUMNS = 'batch_size, max_retries, updated_at';
 const MAX_SENDER_LENGTH = 11;
@@ -216,14 +215,15 @@ export async function getGatewayConnection(id: string): Promise<GatewayConnectio
 export async function createGatewayConnection(input: ConnectionInput): Promise<GatewayConnection> {
   const endpoint_url = normalizeEndpoint(input.endpoint_url);
   const sender_name = normalizeSender(input.sender_name);
-  const api_key = input.api_key.trim();
-  if (!api_key) throw new Error('أدخل مفتاح الربط');
+  if (input.api_key?.trim()) {
+    throw new Error('مفاتيح بوابات SMS لم تعد تُقبل من تطبيق الهاتف. يلزم Mobile Backend.');
+  }
   const userId = await requireUserId();
   const settings = await fetchGatewaySettings();
 
   const { data, error } = await supabase
     .from('gateway_connections')
-    .insert({ endpoint_url, sender_name, api_key, user_id: userId })
+    .insert({ endpoint_url, sender_name, user_id: userId })
     .select(CONNECTION_COLUMNS)
     .single();
   if (error) throw error;
@@ -271,12 +271,14 @@ export async function updateGatewayConnection(
   id: string,
   input: Partial<ConnectionInput>,
 ): Promise<GatewayConnection> {
+  if (input.api_key?.trim()) {
+    throw new Error('مفاتيح بوابات SMS لم تعد تُقبل من تطبيق الهاتف. يلزم Mobile Backend.');
+  }
   const changes: Partial<ConnectionInput> & { updated_at: string } = {
     updated_at: new Date().toISOString(),
   };
   if (input.endpoint_url !== undefined) changes.endpoint_url = normalizeEndpoint(input.endpoint_url);
   if (input.sender_name !== undefined) changes.sender_name = normalizeSender(input.sender_name);
-  if (input.api_key?.trim()) changes.api_key = input.api_key.trim();
 
   const { data, error } = await supabase
     .from('gateway_connections')

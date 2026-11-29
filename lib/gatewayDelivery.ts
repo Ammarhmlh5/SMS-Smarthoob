@@ -97,41 +97,11 @@ export async function fetchGatewaySubscribers(
   connection: GatewayConnection,
   fetchImpl: typeof fetch = fetch,
 ): Promise<GatewayRecipient[]> {
-  const response = await fetchWithTimeout(fetchImpl, connection.endpoint_url, {
-    method: 'GET',
-    headers: {
-      Authorization: `Bearer ${connection.api_key}`,
-      Accept: 'application/json',
-    },
-  }, 15000);
-  if (!response.ok) {
-    throw new GatewayDeliveryError(
-      await responseError(response, connection.api_key),
-      response.status,
-      response.headers.get('Retry-After'),
-    );
-  }
-
-  const payload: unknown = await response.json();
-  const record = isRecord(payload) ? payload : null;
-  const items = Array.isArray(payload)
-    ? payload
-    : record?.data ?? record?.subscribers;
-  if (!Array.isArray(items)) {
-    throw new Error('استجابة البوابة لا تحتوي على قائمة مستلمين صالحة.');
-  }
-
-  return items.flatMap((item): GatewayRecipient[] => {
-    if (!isRecord(item)) return [];
-    const phone = item.phone ?? item.mobile ?? item.number;
-    const name = item.name ?? item.subscriber_name ?? item.full_name;
-    if (typeof phone !== 'string' || phone.trim().length === 0) return [];
-    return [{
-      phone,
-      name: typeof name === 'string' ? name : '',
-      message: typeof item.message === 'string' ? item.message : undefined,
-    }];
-  });
+  void fetchImpl;
+  throw new GatewayDeliveryError(
+    'جلب المستلمين المباشر من بوابة SMS غير مسموح؛ يلزم Mobile Backend مع عقد هدهد المعتمد.',
+    503,
+  );
 }
 
 async function sendGatewayMessage(
@@ -140,31 +110,14 @@ async function sendGatewayMessage(
   message: string,
   fetchImpl: typeof fetch,
 ): Promise<void> {
-  let response: Response;
-  try {
-    response = await fetchWithTimeout(fetchImpl, connection.endpoint_url, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${connection.api_key}`,
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-    },
-    body: JSON.stringify({
-      sender: connection.sender_name,
-      to: phone,
-      message,
-    }),
-    }, 10000);
-  } catch (error) {
-    throw new UncertainGatewayDeliveryError(error);
-  }
-  if (!response.ok) {
-    throw new GatewayDeliveryError(
-      await responseError(response, connection.api_key),
-      response.status,
-      response.headers.get('Retry-After'),
-    );
-  }
+  void connection;
+  void phone;
+  void message;
+  void fetchImpl;
+  throw new GatewayDeliveryError(
+    'الإرسال المباشر من تطبيق الهاتف معطل؛ يلزم Mobile Backend متاحاً ومعتمداً.',
+    503,
+  );
 }
 
 function retryAfterFrom(error: unknown): string | null {

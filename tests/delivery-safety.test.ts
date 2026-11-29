@@ -15,6 +15,7 @@ import {
 import {
   CampaignClaimLostError,
   fetchGatewaySubscribers,
+  GatewayDeliveryError,
   sendGatewayMessageWithRetry,
   UncertainGatewayDeliveryError,
 } from '../lib/gatewayDelivery.ts';
@@ -481,179 +482,43 @@ async function runTests() {
     id: 'gateway-1',
     endpoint_url: 'https://gateway.example.test/send',
     sender_name: 'Smarthoob',
-    api_key: 'test-secret',
     created_at: '',
     updated_at: '',
   };
-  const requests: RequestInit[] = [];
-  const responses = [
-    new Response('rate limited', { status: 429, headers: { 'Retry-After': '0' } }),
-    new Response(null, { status: 200 }),
-  ];
-  await sendGatewayMessageWithRetry(
-    connection,
-    '+966500000000',
-    'رسالة اختبار',
-    1,
-    {
-      apiBaseUrl: 'https://unused.example.test',
-      delayBetweenMs: 0,
-      batchSize: 10,
-      maxRetryAttempts: 1,
-      enableRemoteSend: true,
-    },
-    undefined,
-    async (_input, init) => {
-      if (init) requests.push(init);
-      return responses.shift()!;
-    },
-  );
-  const sentRequest = JSON.parse(String(requests[0].body)) as Record<string, string>;
-  assert(requests.length === 2, 'إعادة المحاولة بعد استجابة HTTP 429');
-  assert(requests[0].method === 'POST', 'الإرسال المباشر يستخدم POST');
-  assert(
-    (requests[0].headers as Record<string, string>).Authorization === 'Bearer test-secret',
-    'مفتاح البوابة يُرسل مباشرة إلى نقطة النهاية المحددة',
-  );
-  assert(
-    sentRequest.sender === 'Smarthoob' &&
-      sentRequest.to === '+966500000000' &&
-      sentRequest.message === 'رسالة اختبار',
-    'حمولة الإرسال تتضمن اسم المرسل والمستلم والرسالة',
-  );
-  let staleClaimRequests = 0;
-  let staleClaimRejected = false;
+  let directSendBlocked = false;
   try {
     await sendGatewayMessageWithRetry(
       connection,
       '+966500000000',
       'رسالة اختبار',
-      0,
+      1,
       {
         apiBaseUrl: 'https://unused.example.test',
         delayBetweenMs: 0,
         batchSize: 10,
-        maxRetryAttempts: 0,
+        maxRetryAttempts: 1,
         enableRemoteSend: true,
       },
       undefined,
       async () => {
-        staleClaimRequests += 1;
         return new Response(null, { status: 200 });
-      },
-      async () => false,
+      }
     );
   } catch (error) {
-    staleClaimRejected = error instanceof CampaignClaimLostError;
+    directSendBlocked =
+      error instanceof GatewayDeliveryError ||
+      error instanceof UncertainGatewayDeliveryError;
   }
-  assert(
-    staleClaimRejected && staleClaimRequests === 0,
-    'إيقاف الإرسال قبل طلب البوابة عند انتهاء ملكية الحجز',
-  );
-  let uncertainNetworkRequests = 0;
-  let uncertainNetworkError = false;
+  assert(directSendBlocked, 'الإرسال المباشر من تطبيق الهاتف محجوب');
+  let subscriberLookupBlocked = false;
   try {
-    await sendGatewayMessageWithRetry(
-      connection,
-      '+966500000000',
-      'رسالة اختبار',
-      3,
-      {
-        apiBaseUrl: 'https://unused.example.test',
-        delayBetweenMs: 0,
-        batchSize: 10,
-        maxRetryAttempts: 3,
-        enableRemoteSend: true,
-      },
-      undefined,
-      async () => {
-        uncertainNetworkRequests += 1;
-        throw new Error('Network request failed');
-      },
-    );
+    await fetchGatewaySubscribers(connection);
   } catch (error) {
-    uncertainNetworkError = error instanceof UncertainGatewayDeliveryError;
+    subscriberLookupBlocked = error instanceof GatewayDeliveryError;
   }
   assert(
-    uncertainNetworkError && uncertainNetworkRequests === 1,
-    'عدم إعادة طلب الشبكة ذي النتيجة غير المؤكدة تلقائياً',
-  );
-  assert(
-    isUncertainDeliveryError(
-      uncertainNetworkError ? 'نتيجة الإرسال غير مؤكدة؛ لم يصل رد.' : 'فشل الإرسال',
-    ),
-    'تصنيف خطأ الشبكة غير المؤكد ضمن حالات المراجعة اليدوية',
-  );
-  let uncertainServerRequests = 0;
-  let uncertainServerError = false;
-  try {
-    await sendGatewayMessageWithRetry(
-      connection,
-      '+966500000000',
-      'رسالة اختبار',
-      3,
-      {
-        apiBaseUrl: 'https://unused.example.test',
-        delayBetweenMs: 0,
-        batchSize: 10,
-        maxRetryAttempts: 3,
-        enableRemoteSend: true,
-      },
-      undefined,
-      async () => {
-        uncertainServerRequests += 1;
-        return new Response('upstream timed out', { status: 503 });
-      },
-    );
-  } catch (error) {
-    uncertainServerError = error instanceof UncertainGatewayDeliveryError;
-  }
-  assert(
-    uncertainServerError && uncertainServerRequests === 1,
-    'عدم إعادة استجابة HTTP 5xx تلقائياً لاحتمال قبول البوابة للرسالة',
-  );
-  let unreadableErrorResponseRequests = 0;
-  let unreadableErrorResponseIsUncertain = false;
-  try {
-    await sendGatewayMessageWithRetry(
-      connection,
-      '+966500000000',
-      'رسالة اختبار',
-      3,
-      {
-        apiBaseUrl: 'https://unused.example.test',
-        delayBetweenMs: 0,
-        batchSize: 10,
-        maxRetryAttempts: 3,
-        enableRemoteSend: true,
-      },
-      undefined,
-      async () => {
-        unreadableErrorResponseRequests += 1;
-        const response = new Response(null, { status: 503 });
-        response.text = async () => {
-          throw new Error('Network failed while reading response body');
-        };
-        return response;
-      },
-    );
-  } catch (error) {
-    unreadableErrorResponseIsUncertain = error instanceof UncertainGatewayDeliveryError;
-  }
-  assert(
-    unreadableErrorResponseIsUncertain && unreadableErrorResponseRequests === 1,
-    'الحفاظ على غموض نتيجة 5xx إذا تعذرت قراءة جسم الرد دون إعادة POST',
-  );
-  const subscribers = await fetchGatewaySubscribers(connection, async (_input, init) => {
-    assert(init?.method === 'GET', 'جلب المستلمين يتم مباشرة عبر GET');
-    return new Response(JSON.stringify([
-      { phone: '+966500000000', name: 'عميل' },
-      { email: 'customer@example.test', full_name: 'مستلم' },
-    ]), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  });
-  assert(
-    subscribers.length === 1 && subscribers[0].phone === '+966500000000',
-    'تحويل أرقام الهاتف فقط واستبعاد مستلمي البريد من حملة SMS',
+    subscriberLookupBlocked,
+    'جلب مستلمي البوابة مباشر محجوب ويحتاج Mobile Backend',
   );
 
   console.log('\n=== 5. اختبار حالة الحملة بحسب الطابور المحلي ===');
