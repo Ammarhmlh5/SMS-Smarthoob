@@ -150,7 +150,7 @@ export function LoginPage() {
             type="warning"
             showIcon
             message="يلزم إعداد اتصال Supabase"
-            description="انسخ .env.example إلى .env.local وأدخل عنوان المشروع والمفتاح العام."
+            description="انسخ .env.example إلى .env.local وأدخل ADMIN_SUPABASE_URL وADMIN_SUPABASE_PUBLISHABLE_KEY لمشروع الإدارة فقط."
             className="login-alert"
           />
         ) : null}

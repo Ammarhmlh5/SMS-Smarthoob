@@ -12,7 +12,7 @@
 |---|---|
 | 🛡️ **[خطة عزل الهاتف والإدارة والاشتراكات](./docs/MOBILE-ADMIN-ISOLATION-REPORT.md)** | **المرجع التنفيذي الحاكم** لمعمارية الهدف ومراحل العزل وبوابات القبول؛ يوضح ما لم ينفذ بعد. |
 | 🗂️ **[هيكل مجلدات المشاريع المستهدف](./projects/README.md)** | حدود مجلدات الهاتف والإدارة والتجارة ومواقع الشيفرة الحالية؛ الهيكل توثيقي فقط ولم تُنقل الشيفرة. |
-| 🖥️ **[متطلبات الإدارة والخلفية والخادم](./docs/ADMIN-BACKEND-REQUIREMENTS.md)** | المتطلبات الوظيفية والتقنية للوحة الإدارة وواجهات API والهوية والبيانات والأسرار والتشغيل. |
+| 🖥️ **[متطلبات الإدارة والخلفية والخادم](./docs/ADMIN-BACKEND-REQUIREMENTS.md)** | المتطلبات الوظيفية والتقنية  وواجهات API والهوية والبيانات والأسرار والتشغيل. |
 | 📱 **[متطلبات تطبيق الهاتف](./docs/MOBILE-APP-REQUIREMENTS.md)** | متطلبات تطبيق Expo، التحضير دون اتصال، SMS عبر Mobile Backend، الاشتراكات والخصوصية والقبول. |
 | 📋 **[ملخص المشروع (docs/PROJECT-SUMMARY.md)](./docs/PROJECT-SUMMARY.md)** | ملخص شامل للهيكل الفعلي للمشروع، حزم التقنية، والميزات المنجزة. |
 | 🗺️ **[خطة المشروع (docs/PROJECT-PLAN.md)](./docs/PROJECT-PLAN.md)** | الأهداف، المسارات الرئيسية (المدخلان)، ومراحل التنفيذ من التأسيس حتى الإطلاق. |
@@ -52,7 +52,7 @@
 
 ### لوحة إدارة النظام
 
-لوحة الإدارة تطبيق ويب مستقل في `admin-console/` مبني على [Refine](https://github.com/refinedev/refine) وSupabase. لتشغيلها محليًا، جهّز `admin-console/.env.local` بالقيم العامة `VITE_SUPABASE_URL` و`VITE_SUPABASE_ANON_KEY` ثم نفّذ:
+لوحة الإدارة تطبيق ويب مستقل في `admin-console/` مبني على [Refine](https://github.com/refinedev/refine) وSupabase. لتشغيلها محليًا، جهّز `admin-console/.env.local` بالقيم العامة المخصصة للإدارة `ADMIN_SUPABASE_URL` و`ADMIN_SUPABASE_PUBLISHABLE_KEY` فقط، ثم نفّذ:
 
 ```bash
 npm --prefix admin-console install
@@ -65,7 +65,7 @@ npm run admin:dev
 
 تفرض النسخة المحلية مصفوفة أدوار: **مالك النظام** لإدارة الصلاحيات والموافقات، **دعم الحسابات** لإدارة حالات الحساب، **إدارة الفوترة** لطلبات تغييرات الباقات والاشتراكات، و**قارئ التدقيق** لسجل التدقيق فقط. تتطلب تغييرات صلاحيات المديرين والباقات والاشتراكات طلباً وموافقة مالك نظام آخر؛ ويلزم بقاء مالكين اثنين على الأقل. يعيّن ترحيل الأدوار الأعضاء السابقين مؤقتاً إلى `support_admin`.
 
-قبل استخدامها، طبّق ترحيلات Supabase وانشر وظيفة `admin-api`. اسمح بعنوان نشر اللوحة في متغير الخادم `ADMIN_ALLOWED_ORIGINS`؛ لا تُسمح عناوين localhost تلقائياً إلا عند اتصال الوظيفة بعنوان Supabase محلي. لتعيين مالك النظام، يجب أن يكون البريد قد سجل حسابًا في Supabase Auth، ثم شغّل `scripts/grant-system-admin.mjs` من بيئة نشر موثوقة بعد ضبط `SUPABASE_URL` و`SUPABASE_SERVICE_ROLE_KEY` و`ADMIN_EMAIL`. كرر الإجراء لحساب موثوق ثانٍ قبل استخدام الموافقات الثنائية؛ يسجل كل bootstrap في سجل التدقيق. لا تضع مفتاح الخدمة في `VITE_*` أو أي ملف يرسل إلى المتصفح.
+قبل استخدامها، طبّق ترحيلات Supabase وانشر وظيفة `admin-api`. اسمح بعنوان نشر اللوحة في متغير الخادم `ADMIN_ALLOWED_ORIGINS`؛ لا تُسمح عناوين localhost تلقائياً إلا عند اتصال الوظيفة بعنوان Supabase محلي. لتعيين مالك النظام، يجب أن يكون البريد قد سجل حسابًا في Supabase Auth، ثم شغّل `scripts/grant-system-admin.mjs` من بيئة نشر موثوقة بعد ضبط `ADMIN_SUPABASE_URL` و`ADMIN_SUPABASE_SERVICE_ROLE_KEY` و`ADMIN_EMAIL`. كرر الإجراء لحساب موثوق ثانٍ قبل استخدام الموافقات الثنائية؛ يسجل كل bootstrap في سجل التدقيق. لا تضع مفتاح الخدمة في متغيرات `ADMIN_SUPABASE_PUBLISHABLE_KEY` أو أي ملف يرسل إلى المتصفح.
 
 هذه التغييرات والترحيلات محلية ولم تُطبق على مشروع Supabase؛ لا تنشرها إلى الإنتاج قبل استكمال بوابات العزل والاعتماد الواردة في تقرير العزل.
 
@@ -77,7 +77,7 @@ supabase secrets set ADMIN_ALLOWED_ORIGINS=https://admin.example.com
 supabase functions deploy admin-api
 ```
 
-استبدل العنوان بعنوان HTTPS الفعلي للوحة. بعد تسجيل حساب المدير في Supabase Auth، شغّل سكربت المنح من محطة موثوقة تحتوي متغيرات `SUPABASE_URL` و`SUPABASE_SERVICE_ROLE_KEY` و`ADMIN_EMAIL`:
+استبدل العنوان بعنوان HTTPS الفعلي للوحة. بعد تسجيل حساب المدير في Supabase Auth، شغّل سكربت المنح من محطة موثوقة تحتوي متغيرات الإدارة `ADMIN_SUPABASE_URL` و`ADMIN_SUPABASE_SERVICE_ROLE_KEY` و`ADMIN_EMAIL`:
 
 ```bash
 node scripts/grant-system-admin.mjs
