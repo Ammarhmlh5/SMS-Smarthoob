@@ -45,6 +45,8 @@ const allowedOrigins = new Set([
   'http://127.0.0.1:8083',
   'http://localhost:5173',
   'http://127.0.0.1:5173',
+  'https://alhudhudai.com',
+  'https://www.alhudhudai.com',
 ]);
 
 function getBillingAppUrl(): string {
