@@ -1,16 +1,18 @@
 import { createClient } from '@supabase/supabase-js';
+import {
+  selectAdminAuthUser,
+  validateAdminBootstrapEnvironment,
+} from './adminBootstrap.mjs';
 
-const supabaseUrl = process.env.SUPABASE_URL;
-const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+const environment = validateAdminBootstrapEnvironment(process.env);
 
-if (!supabaseUrl || !serviceRoleKey || !adminEmail) {
+if (!environment.valid) {
   throw new Error(
-    'Set SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, and ADMIN_EMAIL in the deployment environment.',
+    `Invalid administration bootstrap environment: ${environment.reason}. Set ADMIN_SUPABASE_URL, ADMIN_SUPABASE_SERVICE_ROLE_KEY, and ADMIN_EMAIL only.`,
   );
 }
 
-const supabase = createClient(supabaseUrl, serviceRoleKey, {
+const supabase = createClient(environment.url, environment.serviceRoleKey, {
   auth: { autoRefreshToken: false, persistSession: false },
 });
 
@@ -21,7 +23,7 @@ let adminUser = null;
 while (!adminUser) {
   const { data, error } = await supabase.auth.admin.listUsers({ page, perPage: pageSize });
   if (error) throw new Error(`Unable to list Supabase Auth users: ${error.message}`);
-  adminUser = data.users.find((user) => user.email?.toLowerCase() === adminEmail) ?? null;
+  adminUser = selectAdminAuthUser(data.users, environment.email);
   if (adminUser || data.users.length < pageSize) break;
   page += 1;
 }

@@ -1,0 +1,16 @@
+{
+  "project": "administration",
+  "environment": "staging",
+  "migrations": [
+    "20261126132558_20261125220000_create_system_administration.sql",
+    "20261129003912_admin_roles_and_approval_workflow.sql",
+    "20261129213000_harden_admin_rpc_access.sql"
+  ],
+  "excluded": [
+    "gateway",
+    "campaign",
+    "billing",
+    "subscription_payments",
+    "billing_webhook_events"
+  ]
+}
