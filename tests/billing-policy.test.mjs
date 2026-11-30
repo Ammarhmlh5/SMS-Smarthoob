@@ -5,6 +5,7 @@ import {
   parseBearerToken,
   parsePayPalEventTimestamp,
   parseStripeEventTimestamp,
+  createBillingCorsHeaders,
   providerTimestampFilter,
   readBoundedBody,
   RequestBodyTooLargeError,
@@ -44,6 +45,36 @@ test('parses bearer tokens case-insensitively and rejects missing or wrong schem
   assert.equal(parseBearerToken(null), null);
   assert.equal(parseBearerToken('Basic user-token'), null);
   assert.equal(parseBearerToken('Bearer '), null);
+});
+
+test('allows the Expo web origin in billing CORS and rejects untrusted origins', () => {
+  const localhostHeaders = createBillingCorsHeaders('http://localhost:8081', '');
+  const loopbackHeaders = createBillingCorsHeaders('http://127.0.0.1:8081', '');
+  const configuredLocalHeaders = createBillingCorsHeaders(
+    'http://localhost:8082',
+    'http://localhost:8082',
+  );
+  const untrustedHeaders = createBillingCorsHeaders('https://attacker.example', '');
+  const maliciousHostHeaders = createBillingCorsHeaders(
+    'http://localhost:8081.evil.example',
+    '',
+  );
+  const untrustedConfiguredHeaders = createBillingCorsHeaders(
+    'https://attacker.example',
+    'http://attacker.example',
+  );
+
+  assert.equal(localhostHeaders.get('Access-Control-Allow-Origin'), 'http://localhost:8081');
+  assert.equal(loopbackHeaders.get('Access-Control-Allow-Origin'), 'http://127.0.0.1:8081');
+  assert.equal(createBillingCorsHeaders('http://localhost:5173', '').get('Access-Control-Allow-Origin'), 'http://localhost:5173');
+  assert.equal(createBillingCorsHeaders('https://alhudhudai.com', '').get('Access-Control-Allow-Origin'), 'https://alhudhudai.com');
+  assert.equal(configuredLocalHeaders.get('Access-Control-Allow-Origin'), 'http://localhost:8082');
+  assert.equal(untrustedHeaders.has('Access-Control-Allow-Origin'), false);
+  assert.equal(maliciousHostHeaders.has('Access-Control-Allow-Origin'), false);
+  assert.equal(untrustedConfiguredHeaders.has('Access-Control-Allow-Origin'), false);
+  assert.match(localhostHeaders.get('Access-Control-Allow-Headers') ?? '', /x-supabase-api-version/i);
+  assert.equal(localhostHeaders.get('Access-Control-Allow-Methods'), 'POST, OPTIONS');
+  assert.equal(localhostHeaders.get('Vary'), 'Origin');
 });
 
 test('parses provider event timestamps and formats a safe PostgREST ordering filter', () => {

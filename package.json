@@ -14,7 +14,7 @@
     "build:web": "expo export --platform web",
     "lint": "expo lint",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test tests/delivery-safety.test.ts tests/mobile-send-contract.test.mjs tests/external-account-link.test.mjs tests/pdf-region.test.ts tests/pdf-document-mappings.test.ts tests/template-content.test.ts tests/template-record.test.ts tests/billing-policy.test.mjs tests/service-identity.test.mjs tests/project-boundary.test.mjs tests/mobile-artifact-audit.test.mjs tests/production-audit-policy.test.mjs tests/spreadsheet-parser.test.mjs scripts/admin-bootstrap.test.mjs admin-console/tests/admin-mfa.test.mjs admin-console/tests/admin-policy.test.mjs admin-console/tests/admin-validation.test.mjs admin-console/tests/admin-environment.test.mjs admin-console/tests/admin-migration.test.mjs",
+    "test": "node --experimental-strip-types --test tests/delivery-safety.test.ts tests/mobile-send-contract.test.mjs tests/external-account-link.test.mjs tests/external-account-secret.test.mjs tests/external-account-secrets-migration.test.mjs tests/gateway-settings.test.mjs tests/pdf-region.test.ts tests/pdf-document-mappings.test.ts tests/template-content.test.ts tests/template-record.test.ts tests/billing-policy.test.mjs tests/service-identity.test.mjs tests/project-boundary.test.mjs tests/mobile-artifact-audit.test.mjs tests/production-audit-policy.test.mjs tests/spreadsheet-parser.test.mjs scripts/admin-bootstrap.test.mjs admin-console/tests/admin-mfa.test.mjs admin-console/tests/admin-policy.test.mjs admin-console/tests/admin-validation.test.mjs admin-console/tests/admin-environment.test.mjs admin-console/tests/admin-migration.test.mjs",
     "test:local-api": "node --test tests/local-postgres-api.test.mjs",
     "db:migrate:default-gateway": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/apply-supabase-migration.ps1"
   },
@@ -69,6 +69,7 @@
   },
   "devDependencies": {
     "@babel/core": "^7.29.0",
+    "@electric-sql/pglite": "^0.6.1",
     "@types/react": "~19.2.4",
     "eslint": "^9.0.0",
     "eslint-config-expo": "~57.0.2",

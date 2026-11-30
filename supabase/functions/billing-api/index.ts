@@ -3,6 +3,7 @@ import {
   parseBearerToken,
   parsePayPalEventTimestamp,
   parseStripeEventTimestamp,
+  createBillingCorsHeaders,
   providerTimestampFilter,
   readBoundedBody,
   RequestBodyTooLargeError,
@@ -40,14 +41,6 @@ if (!supabaseUrl || !anonKey || !serviceRoleKey) {
 const service = createClient(supabaseUrl, serviceRoleKey, {
   auth: { autoRefreshToken: false, persistSession: false },
 });
-const allowedOrigins = new Set([
-  'http://localhost:8083',
-  'http://127.0.0.1:8083',
-  'http://localhost:5173',
-  'http://127.0.0.1:5173',
-  'https://alhudhudai.com',
-  'https://www.alhudhudai.com',
-]);
 
 function getBillingAppUrl(): string {
   if (!configuredAppUrl) {
@@ -70,28 +63,6 @@ function getBillingAppUrl(): string {
     throw new RequestError('BILLING_APP_URL must be a public HTTPS URL or a local development URL.', 503);
   }
   return configuredAppUrl.replace(/\/+$/, '');
-}
-
-function isAllowedOrigin(origin: string): boolean {
-  if (allowedOrigins.has(origin)) return true;
-  if (!configuredAppUrl) return false;
-  try {
-    const appUrl = new URL(configuredAppUrl);
-    return appUrl.origin === origin &&
-      (appUrl.protocol === 'https:' || appUrl.hostname === 'localhost' || appUrl.hostname === '127.0.0.1');
-  } catch {
-    return false;
-  }
-}
-
-function corsHeaders(origin: string | null): Headers {
-  const headers = new Headers({
-    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Content-Type': 'application/json',
-  });
-  if (origin && isAllowedOrigin(origin)) headers.set('Access-Control-Allow-Origin', origin);
-  return headers;
 }
 
 function isRecord(value: unknown): value is JsonRecord {
@@ -415,7 +386,7 @@ async function getAuthenticatedUser(req: Request) {
 
 Deno.serve(async (req) => {
   const origin = req.headers.get('Origin');
-  const headers = corsHeaders(origin);
+  const headers = createBillingCorsHeaders(origin, configuredAppUrl);
   let claimedProvider: 'stripe' | 'paypal' | null = null;
   let claimedEventId: string | null = null;
 

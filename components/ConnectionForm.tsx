@@ -104,6 +104,7 @@ export function ConnectionForm({ connection, onSaved, onCancel }: ConnectionForm
           onChangeText={changeField(setApiKey)}
           placeholder={isEdit ? 'محفوظ، اكتب مفتاحاً جديداً للتغيير' : 'أدخل مفتاح الربط'}
           placeholderTextColor={colors.neutral[400]}
+          autoComplete="new-password"
           autoCapitalize="none"
           autoCorrect={false}
           secureTextEntry

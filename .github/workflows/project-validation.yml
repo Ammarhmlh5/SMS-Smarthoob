@@ -94,6 +94,8 @@ jobs:
         run: |
           deno check --no-lock --node-modules-dir=none supabase/functions/admin-api/index.ts
           deno check --no-lock --node-modules-dir=none supabase/functions/billing-api/index.ts
+          deno check --no-lock --node-modules-dir=none supabase/functions/gateway-settings/index.ts
+          deno check --no-lock --node-modules-dir=none supabase/functions/external-account-secrets/index.ts
 
       - name: Type-check and build admin console
         run: |

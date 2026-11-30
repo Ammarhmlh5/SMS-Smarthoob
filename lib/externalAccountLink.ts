@@ -12,7 +12,10 @@ export type ExternalAccountLink = {
 export function normalizeAlhudhudAccountId(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const normalized = value.trim();
-  if (!/^[A-Za-z0-9._:-]{1,128}$/.test(normalized)) return null;
+  if (
+    !/^[A-Za-z0-9._:-]{1,128}$/.test(normalized) &&
+    !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(normalized)
+  ) return null;
   return normalized;
 }
 

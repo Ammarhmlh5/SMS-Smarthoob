@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 import {
   ALHUDHUD_EXTERNAL_DOMAIN,
@@ -29,5 +30,28 @@ test('creates pending external account links without passwords or arbitrary host
   });
   assert.equal(normalizeAlhudhudAccountId(''), null);
   assert.equal(normalizeAlhudhudAccountId('user<script>'), null);
+  assert.equal(normalizeAlhudhudAccountId('user@example.com'), 'user@example.com');
   assert.equal(createExternalAccountLink('not-a-uuid', 'external-user-123'), null);
+});
+
+test('external account schema changes are additive and secret storage is server-only', () => {
+  const migrationDir = new URL('../supabase/migrations/', import.meta.url);
+  const originalMigration = fs.readFileSync(
+    new URL('20261130010000_add_external_account_links.sql', migrationDir),
+    'utf8',
+  );
+  const followupMigration = fs.readFileSync(
+    new URL('20261130011000_add_external_account_secrets.sql', migrationDir),
+    'utf8',
+  );
+
+  assert.match(originalMigration, /external_account_id text NOT NULL CHECK \(external_account_id ~ '\^\[A-Za-z0-9\._:-\]\{1,128\}\$'\)/);
+  assert.doesNotMatch(originalMigration, /external_account_secrets/);
+  assert.match(followupMigration, /ALTER TABLE public\.external_account_links/);
+  assert.match(followupMigration, /ADD CONSTRAINT external_account_links_external_account_id_check/);
+  assert.match(followupMigration, /CREATE TABLE IF NOT EXISTS public\.external_account_secrets/);
+  assert.match(followupMigration, /REVOKE ALL ON public\.external_account_secrets FROM PUBLIC, anon, authenticated/);
+  assert.match(followupMigration, /GRANT ALL ON public\.external_account_secrets TO service_role/);
+  assert.match(followupMigration, /auth\.role\(\) IS DISTINCT FROM 'service_role'/);
+  assert.match(followupMigration, /REVOKE ALL ON FUNCTION public\.upsert_external_account_secret/);
 });

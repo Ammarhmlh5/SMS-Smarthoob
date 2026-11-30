@@ -5,6 +5,55 @@ export function parseBearerToken(authorization) {
   return match?.[1] ?? null;
 }
 
+const allowedBillingOrigins = new Set([
+  'http://localhost:8081',
+  'http://127.0.0.1:8081',
+  'http://localhost:8083',
+  'http://127.0.0.1:8083',
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  'https://alhudhudai.com',
+  'https://www.alhudhudai.com',
+]);
+
+/**
+ * @param {string | null} origin
+ * @param {string} configuredAppUrl
+ * @returns {Headers}
+ */
+export function createBillingCorsHeaders(origin, configuredAppUrl) {
+  const headers = new Headers({
+    'Access-Control-Allow-Headers':
+      'authorization, x-client-info, apikey, content-type, x-supabase-api-version',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Content-Type': 'application/json',
+    Vary: 'Origin',
+  });
+
+  if (typeof origin !== 'string' || origin.length === 0) return headers;
+  if (allowedBillingOrigins.has(origin)) {
+    headers.set('Access-Control-Allow-Origin', origin);
+    return headers;
+  }
+  if (!configuredAppUrl) return headers;
+
+  try {
+    const appUrl = new URL(configuredAppUrl);
+    if (
+      appUrl.origin === origin &&
+      (appUrl.protocol === 'https:' ||
+        appUrl.hostname === 'localhost' ||
+        appUrl.hostname === '127.0.0.1')
+    ) {
+      headers.set('Access-Control-Allow-Origin', origin);
+    }
+  } catch {
+    return headers;
+  }
+
+  return headers;
+}
+
 export class RequestBodyTooLargeError extends Error {
   constructor() {
     super('Request body exceeds the maximum allowed size.');

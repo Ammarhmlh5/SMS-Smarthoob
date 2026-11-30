@@ -1,3 +1,4 @@
+import { FunctionsFetchError } from '@supabase/supabase-js';
 import { supabase } from './supabase';
 
 export type BillingPlan = {
@@ -27,6 +28,9 @@ export async function invokeBilling<T>(action: string, body: Record<string, unkn
   const { data, error } = await supabase.functions.invoke<{ data: T; error?: string }>('billing-api', {
     body: { action, ...body },
   });
+  if (error instanceof FunctionsFetchError) {
+    throw new Error('تعذر الاتصال بخدمة الاشتراكات. تحقق من الشبكة أو حاول لاحقاً.');
+  }
   if (error) throw new Error(error.message || 'تعذر الاتصال بخدمة الاشتراكات.');
   if (!data || !('data' in data)) throw new Error('استجابة خدمة الاشتراكات غير مكتملة.');
   return data.data;

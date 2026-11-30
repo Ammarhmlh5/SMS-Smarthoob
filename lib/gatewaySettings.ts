@@ -1,3 +1,4 @@
+import { FunctionsHttpError } from '@supabase/supabase-js';
 import { isLocalApiConfigured, supabase } from '@/lib/supabase';
 import { getConnectionTestError } from './connectionTestError';
 
@@ -42,6 +43,41 @@ const CONNECTION_COLUMNS = 'id, endpoint_url, sender_name, created_at, updated_a
 const PREFERENCE_COLUMNS = 'default_connection_id, batch_size, max_retries, updated_at';
 const LEGACY_PREFERENCE_COLUMNS = 'batch_size, max_retries, updated_at';
 const MAX_SENDER_LENGTH = 11;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isGatewayConnection(value: unknown): value is GatewayConnection {
+  return isRecord(value) &&
+    typeof value.id === 'string' &&
+    typeof value.endpoint_url === 'string' &&
+    typeof value.sender_name === 'string' &&
+    typeof value.created_at === 'string' &&
+    typeof value.updated_at === 'string';
+}
+
+async function invokeGatewaySettings(
+  body: Record<string, unknown>,
+): Promise<GatewayConnection> {
+  const { data, error } = await supabase.functions.invoke<{ connection: GatewayConnection }>(
+    'gateway-settings',
+    { body },
+  );
+  if (error) {
+    if (error instanceof FunctionsHttpError && error.context instanceof Response) {
+      const errorBody: unknown = await error.context.clone().json().catch(() => null);
+      if (isRecord(errorBody) && typeof errorBody.error === 'string') {
+        throw new Error(errorBody.error);
+      }
+    }
+    throw error;
+  }
+  if (!isRecord(data) || !isGatewayConnection(data.connection)) {
+    throw new Error('استجابة خدمة البوابات غير مكتملة.');
+  }
+  return data.connection;
+}
 
 function isMissingDefaultConnectionColumn(error: { code?: string; message?: string }): boolean {
   return (
@@ -215,28 +251,23 @@ export async function getGatewayConnection(id: string): Promise<GatewayConnectio
 export async function createGatewayConnection(input: ConnectionInput): Promise<GatewayConnection> {
   const endpoint_url = normalizeEndpoint(input.endpoint_url);
   const sender_name = normalizeSender(input.sender_name);
-  if (input.api_key?.trim()) {
-    throw new Error('مفاتيح بوابات SMS لم تعد تُقبل من تطبيق الهاتف. يلزم Mobile Backend.');
-  }
-  const userId = await requireUserId();
   const settings = await fetchGatewaySettings();
-
-  const { data, error } = await supabase
-    .from('gateway_connections')
-    .insert({ endpoint_url, sender_name, user_id: userId })
-    .select(CONNECTION_COLUMNS)
-    .single();
-  if (error) throw error;
-
+  const saved = await invokeGatewaySettings({
+    action: 'create',
+    endpoint_url,
+    sender_name,
+    api_key: input.api_key?.trim() ?? '',
+  });
   if (!settings.default_connection_id && settings.default_connection_ready) {
-    const { error: defaultError } = await supabase
+    const userId = await requireUserId();
+    const { error } = await supabase
       .from('gateway_settings')
-      .update({ default_connection_id: data.id })
+      .update({ default_connection_id: saved.id })
       .eq('user_id', userId)
       .is('default_connection_id', null);
-    if (defaultError) throw defaultError;
+    if (error) throw error;
   }
-  return data;
+  return saved;
 }
 
 export async function saveDefaultGatewayConnection(id: string): Promise<GatewaySettings> {
@@ -271,24 +302,18 @@ export async function updateGatewayConnection(
   id: string,
   input: Partial<ConnectionInput>,
 ): Promise<GatewayConnection> {
-  if (input.api_key?.trim()) {
-    throw new Error('مفاتيح بوابات SMS لم تعد تُقبل من تطبيق الهاتف. يلزم Mobile Backend.');
-  }
-  const changes: Partial<ConnectionInput> & { updated_at: string } = {
-    updated_at: new Date().toISOString(),
+  const changes: Record<string, unknown> = {
+    action: 'update',
+    connection_id: id,
   };
-  if (input.endpoint_url !== undefined) changes.endpoint_url = normalizeEndpoint(input.endpoint_url);
-  if (input.sender_name !== undefined) changes.sender_name = normalizeSender(input.sender_name);
-
-  const { data, error } = await supabase
-    .from('gateway_connections')
-    .update(changes)
-    .eq('id', id)
-    .select(CONNECTION_COLUMNS)
-    .maybeSingle();
-  if (error) throw error;
-  if (!data) throw new Error('لم يتم العثور على بوابة الإرسال المحددة.');
-  return data;
+  if (input.endpoint_url !== undefined) {
+    changes.endpoint_url = normalizeEndpoint(input.endpoint_url);
+  }
+  if (input.sender_name !== undefined) {
+    changes.sender_name = normalizeSender(input.sender_name);
+  }
+  if (input.api_key !== undefined) changes.api_key = input.api_key.trim();
+  return invokeGatewaySettings(changes);
 }
 
 export async function deleteGatewayConnection(id: string): Promise<void> {

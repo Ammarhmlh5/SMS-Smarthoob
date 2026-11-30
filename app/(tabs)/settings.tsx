@@ -69,7 +69,8 @@ export default function SettingsScreen() {
   const [billingSubscription, setBillingSubscription] = useState<BillingSubscription>(null);
   const [billingLoading, setBillingLoading] = useState(true);
   const [billingBusy, setBillingBusy] = useState(false);
-  const [billingError, setBillingError] = useState<string | null>(null);
+  const [billingLoadError, setBillingLoadError] = useState<string | null>(null);
+  const [billingActionError, setBillingActionError] = useState<string | null>(null);
 
   // ─── المزامنة ────────────────────────────────────────────────────────────────
   const [pendingSyncCount, setPendingSyncCount] = useState<number>(0);
@@ -93,6 +94,25 @@ export default function SettingsScreen() {
     }
   }, []);
 
+  const loadBilling = useCallback(async () => {
+    setBillingLoading(true);
+    setBillingLoadError(null);
+    try {
+      const billing = await invokeBilling<{
+        plans: BillingPlan[];
+        subscription: BillingSubscription;
+      }>('status');
+      setBillingPlans(billing.plans);
+      setBillingSubscription(billing.subscription);
+    } catch (error: unknown) {
+      setBillingPlans([]);
+      setBillingSubscription(null);
+      setBillingLoadError(error instanceof Error ? error.message : 'تعذر تحميل اشتراكك.');
+    } finally {
+      setBillingLoading(false);
+    }
+  }, []);
+
   const load = useCallback(async () => {
     setLoading(true);
     setGatewayLoading(true);
@@ -110,21 +130,7 @@ export default function SettingsScreen() {
       })
       .finally(() => setGatewayLoading(false));
 
-    const billingTask = invokeBilling<{
-      plans: BillingPlan[];
-      subscription: BillingSubscription;
-    }>('status')
-      .then((billing) => {
-        setBillingPlans(billing.plans);
-        setBillingSubscription(billing.subscription);
-        setBillingError(null);
-      })
-      .catch((error: unknown) => {
-        setBillingPlans([]);
-        setBillingSubscription(null);
-        setBillingError(error instanceof Error ? error.message : 'تعذر تحميل اشتراكك.');
-      })
-      .finally(() => setBillingLoading(false));
+    const billingTask = loadBilling();
 
     const [localSettingsResult, userResult] = await Promise.allSettled([
       loadSettings(),
@@ -163,7 +169,7 @@ export default function SettingsScreen() {
     setLoading(false);
     await gatewayTask;
     await billingTask;
-  }, [refreshSyncCount]);
+  }, [loadBilling, refreshSyncCount]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -274,12 +280,12 @@ export default function SettingsScreen() {
 
   const handleSubscribe = async (planId: string, provider: 'stripe' | 'paypal') => {
     setBillingBusy(true);
-    setBillingError(null);
+    setBillingActionError(null);
     try {
       const result = await invokeBilling<{ url: string }>('checkout', { planId, provider });
       await openBillingUrl(result.url);
     } catch (error) {
-      setBillingError(error instanceof Error ? error.message : 'تعذر بدء عملية الاشتراك.');
+      setBillingActionError(error instanceof Error ? error.message : 'تعذر بدء عملية الاشتراك.');
     } finally {
       setBillingBusy(false);
     }
@@ -287,12 +293,12 @@ export default function SettingsScreen() {
 
   const handleBillingPortal = async () => {
     setBillingBusy(true);
-    setBillingError(null);
+    setBillingActionError(null);
     try {
       const result = await invokeBilling<{ url: string }>('portal');
       await openBillingUrl(result.url);
     } catch (error) {
-      setBillingError(error instanceof Error ? error.message : 'تعذر فتح إدارة الاشتراك.');
+      setBillingActionError(error instanceof Error ? error.message : 'تعذر فتح إدارة الاشتراك.');
     } finally {
       setBillingBusy(false);
     }
@@ -454,10 +460,30 @@ export default function SettingsScreen() {
                   <ActivityIndicator color={colors.primary[700]} />
                   <Text style={styles.loadingText}>جارٍ تحميل الباقات…</Text>
                 </View>
+              ) : billingLoadError ? (
+                <View style={styles.errorBox}>
+                  <Text accessibilityRole="alert" style={styles.errorText}>{billingLoadError}</Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="إعادة تحميل الاشتراك"
+                    onPress={() => void loadBilling()}
+                    disabled={billingLoading}
+                    style={({ pressed }) => [
+                      styles.retryButton,
+                      pressed && styles.pressed,
+                      billingLoading && styles.disabled,
+                    ]}
+                  >
+                    <RotateCw size={16} color={colors.primary[700]} strokeWidth={2} />
+                    <Text style={styles.retryText}>إعادة المحاولة</Text>
+                  </Pressable>
+                </View>
               ) : (
                 <>
-                  {billingError ? (
-                    <Text accessibilityRole="alert" style={styles.errorText}>{billingError}</Text>
+                  {billingActionError ? (
+                    <Text accessibilityRole="alert" style={styles.errorText}>
+                      {billingActionError}
+                    </Text>
                   ) : null}
 
                   {billingSubscription?.status === 'active' ? (
@@ -564,7 +590,7 @@ export default function SettingsScreen() {
                     );
                   })}
 
-                  {billingPlans.length === 0 && !billingError ? (
+                  {billingPlans.length === 0 ? (
                     <Text style={styles.cardDescription}>لم تُنشأ باقات اشتراك نشطة بعد.</Text>
                   ) : null}
                 </>
@@ -820,12 +846,14 @@ export default function SettingsScreen() {
               contentContainerStyle={styles.modalContent}
               showsVerticalScrollIndicator={false}
             >
-              <ConnectionForm
-                key={form.mode === 'edit' ? form.connection.id : 'create'}
-                connection={form.mode === 'edit' ? form.connection : null}
-                onSaved={handleConnectionSaved}
-                onCancel={() => setForm({ mode: 'closed' })}
-              />
+              {isFormOpen ? (
+                <ConnectionForm
+                  key={form.mode === 'edit' ? form.connection.id : 'create'}
+                  connection={form.mode === 'edit' ? form.connection : null}
+                  onSaved={handleConnectionSaved}
+                  onCancel={() => setForm({ mode: 'closed' })}
+                />
+              ) : null}
             </ScrollView>
           </View>
         </View>
