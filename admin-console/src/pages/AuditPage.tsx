@@ -59,6 +59,14 @@ export function AuditPage() {
       render: (eventType: string) => <Tag color="processing">{eventLabels[eventType] ?? eventType}</Tag>,
     },
     {
+      title: 'منفذ العملية',
+      dataIndex: 'actor_id',
+      key: 'actor_id',
+      render: (value: string | null) => value
+        ? <code dir="ltr">{value}</code>
+        : <Typography.Text type="secondary">غير متاح</Typography.Text>,
+    },
+    {
       title: 'الحساب المستهدف',
       dataIndex: 'target_user_id',
       key: 'target_user_id',
@@ -103,9 +111,32 @@ export function AuditPage() {
         columns={columns}
         dataSource={events}
         loading={loading}
+        expandable={{
+          expandedRowRender: (event) => (
+            <div className="audit-details">
+              <Typography.Text type="secondary">
+                معرف سجل التدقيق: <code dir="ltr">{event.id}</code>
+              </Typography.Text>
+              <div className="audit-snapshots">
+                <section>
+                  <Typography.Text strong>القيم قبل العملية</Typography.Text>
+                  <pre className="audit-snapshot" dir="ltr">
+                    {JSON.stringify(event.old_values, null, 2)}
+                  </pre>
+                </section>
+                <section>
+                  <Typography.Text strong>القيم بعد العملية</Typography.Text>
+                  <pre className="audit-snapshot" dir="ltr">
+                    {JSON.stringify(event.new_values, null, 2)}
+                  </pre>
+                </section>
+              </div>
+            </div>
+          ),
+        }}
         locale={{ emptyText: error ? 'تعذر تحميل السجل.' : 'لا توجد عمليات إدارية مسجلة.' }}
         pagination={false}
-        scroll={{ x: 800 }}
+        scroll={{ x: 1000 }}
       />
       <div className="audit-pagination">
         <Button disabled={page <= 1} onClick={() => setPage((current) => current - 1)}>الأحدث</Button>

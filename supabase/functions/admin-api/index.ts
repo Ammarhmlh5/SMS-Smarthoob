@@ -6,6 +6,7 @@ import {
 } from './adminPolicy.mjs';
 import {
   parsePagination,
+  parseRequiredString,
   readJsonBody,
   RequestBodyError,
   resolveAllowedOrigins,
@@ -67,11 +68,9 @@ function requiredString(
   key: string,
   maxLength = 500,
 ): string {
-  const value = body[key];
-  if (typeof value !== 'string' || value.trim().length === 0 || value.length > maxLength) {
-    throw new RequestError(`Invalid ${key}.`, 400);
-  }
-  return value.trim();
+  const value = parseRequiredString(body[key], maxLength);
+  if (value === null) throw new RequestError(`Invalid ${key}.`, 400);
+  return value;
 }
 
 function optionalString(body: JsonRecord, key: string, maxLength: number): string | null {
@@ -648,7 +647,7 @@ async function handleAction(
     }
     if (targetAdmin) throw new RequestError('لا يمكن تعليق حساب مدير النظام من هنا.', 400);
 
-    const reason = optionalString(body, 'reason', 500);
+    const reason = requiredString(body, 'reason', 500);
     const updateAuthBan = async (banDuration: 'none' | '876000h') => {
       const { error } = await service.auth.admin.updateUserById(targetUserId, {
         ban_duration: banDuration,

@@ -9,6 +9,7 @@ $NodePath = (Get-Command node.exe -ErrorAction Stop).Source
 $ExpoEntry = Join-Path $ProjectRoot 'node_modules\expo\bin\cli'
 $BackendEntry = Join-Path $ProjectRoot 'backend\server.mjs'
 $AdminEntry = Join-Path $ProjectRoot 'admin-console\node_modules\vite\bin\vite.js'
+$MobilePort = 8081
 $WebPort = 8083
 $ApiPort = 3001
 $AdminPort = 5173
@@ -26,10 +27,11 @@ foreach ($requiredFile in @(
   }
 }
 
-$script:State = @{ WebPid = $null; ApiPid = $null; AdminPid = $null }
+$script:State = @{ MobilePid = $null; WebPid = $null; ApiPid = $null; AdminPid = $null }
 
 if (Test-Path -LiteralPath $StatePath) {
   $savedState = Get-Content -LiteralPath $StatePath -Raw | ConvertFrom-Json
+  $script:State.MobilePid = $savedState.MobilePid
   $script:State.WebPid = $savedState.WebPid
   $script:State.ApiPid = $savedState.ApiPid
   $script:State.AdminPid = $savedState.AdminPid
@@ -98,18 +100,24 @@ function Start-TrackedProcess {
   param(
     [string]$Slot,
     [string[]]$Arguments,
-    [string]$WorkingDirectory = $ProjectRoot
+    [string]$WorkingDirectory = $ProjectRoot,
+    [switch]$Interactive
   )
 
   New-Item -ItemType Directory -Path $LogDirectory -Force | Out-Null
-  $stdout = Join-Path $LogDirectory "$Slot.out.log"
-  $stderr = Join-Path $LogDirectory "$Slot.err.log"
   $argumentLine = (($Arguments | ForEach-Object {
     if ($_ -match '\s') { '"' + $_.Replace('"', '\"') + '"' } else { $_ }
   }) -join ' ')
-  $process = Start-Process -FilePath $NodePath -ArgumentList $argumentLine `
-    -WorkingDirectory $WorkingDirectory -RedirectStandardOutput $stdout `
-    -RedirectStandardError $stderr -WindowStyle Hidden -PassThru
+  if ($Interactive) {
+    $process = Start-Process -FilePath $NodePath -ArgumentList $argumentLine `
+      -WorkingDirectory $WorkingDirectory -WindowStyle Normal -PassThru
+  } else {
+    $stdout = Join-Path $LogDirectory "$Slot.out.log"
+    $stderr = Join-Path $LogDirectory "$Slot.err.log"
+    $process = Start-Process -FilePath $NodePath -ArgumentList $argumentLine `
+      -WorkingDirectory $WorkingDirectory -RedirectStandardOutput $stdout `
+      -RedirectStandardError $stderr -WindowStyle Hidden -PassThru
+  }
 
   $script:State[$Slot] = $process.Id
   Save-State
@@ -120,13 +128,14 @@ function Wait-ForPort {
   param(
     [int]$Port,
     [string]$Slot,
-    [int]$TimeoutSeconds = 60
+    [int]$TimeoutSeconds = 60,
+    [string]$FailureHint = "Check logs in $LogDirectory."
   )
 
   $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
   do {
     if (-not (Test-ManagedProcess -Slot $Slot -EntryPoint $script:Entries[$Slot])) {
-      throw "$Slot stopped before port $Port became available. Check logs in $LogDirectory."
+      throw "$Slot stopped before port $Port became available. $FailureHint"
     }
     if (Test-LocalPort -Port $Port) {
       return
@@ -134,7 +143,7 @@ function Wait-ForPort {
     Start-Sleep -Seconds 1
   } while ((Get-Date) -lt $deadline)
 
-  throw "Timed out waiting for $Slot on port $Port. Check logs in $LogDirectory."
+  throw "Timed out waiting for $Slot on port $Port. $FailureHint"
 }
 
 function Stop-TrackedProcess {
@@ -176,10 +185,12 @@ function Stop-TrackedProcess {
 
 function Start-Project {
   $apiPort = Get-ConfiguredApiPort
+  $startMobile = -not (Test-ManagedProcess -Slot 'MobilePid' -EntryPoint $ExpoEntry)
   $startWeb = -not (Test-ManagedProcess -Slot 'WebPid' -EntryPoint $ExpoEntry)
   $startAdmin = -not (Test-ManagedProcess -Slot 'AdminPid' -EntryPoint $AdminEntry)
   $targets = @(
     @{ Slot = 'ApiPid'; Name = 'Local API'; EntryPoint = $BackendEntry; Port = $apiPort },
+    @{ Slot = 'MobilePid'; Name = 'Mobile Expo'; EntryPoint = $ExpoEntry; Port = $MobilePort },
     @{ Slot = 'WebPid'; Name = 'Web'; EntryPoint = $ExpoEntry; Port = $WebPort },
     @{ Slot = 'AdminPid'; Name = 'Admin console'; EntryPoint = $AdminEntry; Port = $AdminPort }
   )
@@ -203,6 +214,14 @@ function Start-Project {
     Wait-ForPort -Port $apiPort -Slot 'ApiPid'
   }
 
+  if ($startMobile) {
+    Start-TrackedProcess -Slot 'MobilePid' `
+      -Arguments @($ExpoEntry, 'start', '--go', '--host', 'lan', '--port', "$MobilePort") `
+      -Interactive
+    Wait-ForPort -Port $MobilePort -Slot 'MobilePid' `
+      -FailureHint 'Check the Expo terminal window for the startup error.'
+  }
+
   if ($startWeb) {
     Start-TrackedProcess -Slot 'WebPid' `
       -Arguments @($ExpoEntry, 'start', '--web', '--host', 'localhost', '--port', "$WebPort")
@@ -221,6 +240,8 @@ function Start-Project {
   if ($startAdmin) {
     Start-Process "http://127.0.0.1:$AdminPort"
   }
+  Write-Host "Mobile Expo: scan the QR code in its terminal window with Expo Go (port $MobilePort)."
+  Write-Warning 'Expo Go does not include every native module; use a development build for features such as PDF.'
   Write-Host "Web: http://localhost:$WebPort"
   Write-Host "Local API: http://127.0.0.1:$apiPort"
   Write-Host "Admin console: http://127.0.0.1:$AdminPort"
@@ -230,11 +251,13 @@ function Stop-Project {
   Stop-TrackedProcess -Slot 'AdminPid' -EntryPoint $AdminEntry
   Stop-TrackedProcess -Slot 'ApiPid' -EntryPoint $BackendEntry
   Stop-TrackedProcess -Slot 'WebPid' -EntryPoint $ExpoEntry
+  Stop-TrackedProcess -Slot 'MobilePid' -EntryPoint $ExpoEntry
 }
 
 function Show-Status {
   $apiPort = Get-ConfiguredApiPort
   foreach ($target in @(
+    @{ Slot = 'MobilePid'; Name = 'Mobile Expo'; EntryPoint = $ExpoEntry; Port = $MobilePort },
     @{ Slot = 'WebPid'; Name = 'Web'; EntryPoint = $ExpoEntry; Port = $WebPort },
     @{ Slot = 'ApiPid'; Name = 'Local API'; EntryPoint = $BackendEntry; Port = $apiPort },
     @{ Slot = 'AdminPid'; Name = 'Admin console'; EntryPoint = $AdminEntry; Port = $AdminPort }
@@ -251,6 +274,7 @@ function Show-Status {
 }
 
 $script:Entries = @{
+  MobilePid = $ExpoEntry
   WebPid = $ExpoEntry
   ApiPid = $BackendEntry
   AdminPid = $AdminEntry

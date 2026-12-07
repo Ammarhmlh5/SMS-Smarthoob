@@ -2,10 +2,19 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   parsePagination,
+  parseRequiredString,
   readJsonBody,
   RequestBodyError,
   resolveAllowedOrigins,
 } from '../../supabase/functions/admin-api/adminValidation.mjs';
+
+test('requires a non-blank string within the configured length', () => {
+  assert.equal(parseRequiredString('  إيقاف بسبب مراجعة  ', 500), 'إيقاف بسبب مراجعة');
+  assert.equal(parseRequiredString('', 500), null);
+  assert.equal(parseRequiredString('   ', 500), null);
+  assert.equal(parseRequiredString(null, 500), null);
+  assert.equal(parseRequiredString('x'.repeat(501), 500), null);
+});
 
 test('validates pagination and bounds offsets before database queries', () => {
   assert.deepEqual(parsePagination({}, 25), { page: 1, pageSize: 25, offset: 0 });

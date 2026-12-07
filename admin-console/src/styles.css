@@ -285,6 +285,29 @@ textarea {
   gap: 16px;
 }
 
+.audit-details {
+  display: grid;
+  gap: 12px;
+}
+
+.audit-snapshots {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.audit-snapshot {
+  max-height: 320px;
+  overflow: auto;
+  margin: 8px 0 0;
+  padding: 12px;
+  border-radius: 8px;
+  background: #f7faf8;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 .login-page {
   display: grid;
   min-height: 100vh;
@@ -405,5 +428,9 @@ textarea {
   .status-filter {
     width: 100%;
     max-width: none;
+  }
+
+  .audit-snapshots {
+    grid-template-columns: 1fr;
   }
 }

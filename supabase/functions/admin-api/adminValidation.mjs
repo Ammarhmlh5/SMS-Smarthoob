@@ -5,6 +5,13 @@ export class RequestBodyError extends Error {
   }
 }
 
+export function parseRequiredString(value, maxLength) {
+  if (typeof value !== 'string' || value.trim().length === 0 || value.length > maxLength) {
+    return null;
+  }
+  return value.trim();
+}
+
 export function resolveAllowedOrigins(configuredOrigins, supabaseUrl) {
   const origins = new Set(
     configuredOrigins

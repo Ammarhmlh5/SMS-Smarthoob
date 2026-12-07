@@ -20,7 +20,6 @@ export type TemplateInput = {
   title: string;
   body: string;
   variable_mappings?: TemplateVariableMappings;
-  is_default?: boolean;
 };
 
 const GENERIC_ERROR = 'تعذر الاتصال بالخادم. حاول مرة أخرى.';
@@ -117,7 +116,7 @@ export async function createTemplate(input: TemplateInput, userId?: string): Pro
     body: input.body.trim(),
     variable_mappings: input.variable_mappings ?? {},
     user_id: effectiveUserId,
-    is_default: input.is_default === true,
+    is_default: false,
     created_at: now,
     updated_at: now,
     sync_status: 'pending',
@@ -130,7 +129,7 @@ export async function createTemplate(input: TemplateInput, userId?: string): Pro
       body: newTemplate.body,
       variable_mappings: JSON.stringify(newTemplate.variable_mappings),
       user_id: effectiveUserId,
-      is_default: input.is_default === true,
+      is_default: false,
       created_at: now,
       updated_at: now,
     };
@@ -145,7 +144,7 @@ export async function createTemplate(input: TemplateInput, userId?: string): Pro
         title: input.title.trim(),
         body: input.body.trim(),
         variable_mappings: input.variable_mappings ?? {},
-        is_default: input.is_default === true,
+        is_default: false,
       })
       .select('id, title, body, variable_mappings, user_id, is_default, created_at, updated_at')
       .single();
@@ -196,7 +195,6 @@ export async function updateTemplate(id: string, input: TemplateInput): Promise<
       title: input.title.trim(),
       body: input.body.trim(),
       variable_mappings: input.variable_mappings ?? {},
-      ...(input.is_default === undefined ? {} : { is_default: input.is_default }),
       updated_at: now,
     })
     .eq('id', id)

@@ -22,15 +22,12 @@ import {
   pickDocument, 
   analyzePdfDocument,
   parseDocumentFile,
-  pickedDocumentToUploadFile,
   suggestMapping, 
   type DocumentAnalysis,
 } from '@/lib/documentParser';
 import { applyPdfRegionMappingsToDocument } from '@/lib/pdfDocumentMappings';
 import { pdfRegionColumnName } from '@/lib/templateMappings';
 import type { TemplateVariableMappings } from '@/lib/templateMappings';
-import { parseDocument } from '@/lib/api';
-import { useAuth } from '@/lib/auth';
 import {
   getDocumentPhoneValidationError,
   isPreparedMessageColumn,
@@ -75,7 +72,6 @@ export function DocumentImportModal({
   onOpenSettings,
   onCancel,
 }: Props) {
-  const { session } = useAuth();
   const [step, setStep] = useState<'pick' | 'mapping' | 'done'>('pick');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -100,22 +96,12 @@ export function DocumentImportModal({
 
       // Determine MIME type
       const lowerName = result.name.toLowerCase();
-      const isCsv = lowerName.endsWith('.csv');
       const isPdf = lowerName.endsWith('.pdf');
       const usesPdfRegionMappings = isPdf && variables.some(
         (variable) => templateMappings[variable]?.type === 'pdf-region',
       );
-      const mimeType = lowerName.endsWith('.pdf')
-        ? 'application/pdf'
-        : lowerName.endsWith('.xlsx')
-        ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-        : lowerName.endsWith('.xls')
-        ? 'application/vnd.ms-excel'
-        : 'text/csv';
 
-      if (isCsv) {
-        transformedDoc = await parseDocumentFile(result.uri, result.name);
-      } else if (isPdf) {
+      if (isPdf) {
         const { analysis, textDocument } = await analyzePdfDocument(
           result.uri,
           result.name,
@@ -136,38 +122,8 @@ export function DocumentImportModal({
           transformedDoc = analysis;
         }
       } else {
-        const userId = session?.user?.id || 'default';
-        const uploadFile = await pickedDocumentToUploadFile(result, mimeType);
-
-        const parsed = await parseDocument(uploadFile, userId);
-        const records = parsed.records;
-        if (!records?.length || records.length !== parsed.rowCount) {
-          throw new Error('لم يُرجع محلل المستند جميع الصفوف؛ لا يمكن إنشاء حملة من عينة جزئية. أعد تصدير الملف بصيغة CSV لمعالجته على الهاتف.');
-        }
-
-        transformedDoc = {
-          columns: parsed.columns,
-          columnInfo: {},
-          rowCount: parsed.rowCount,
-          fileName: result.name,
-          records,
-          suggestedPhoneColumn: parsed.suggestedPhoneColumn,
-          suggestedNameColumn: parsed.suggestedNameColumn,
-        };
-
-        if (parsed.detectedColumns) {
-          for (const col of parsed.detectedColumns) {
-            transformedDoc.columnInfo[col.name] = {
-              name: col.name,
-              type: col.type as any,
-              confidence: col.confidence,
-              sampleValues: (parsed.sampleData ?? [])
-                .map((record) => record[col.name])
-                .filter((value): value is string => typeof value === 'string')
-                .slice(0, 5),
-            };
-          }
-        }
+        // يدعم parseDocumentFile كلاً من CSV وExcel (.xlsx / .xls) محلياً دون الحاجة لخادم خارجي
+        transformedDoc = await parseDocumentFile(result.uri, result.name);
       }
 
       if (transformedDoc) {
@@ -204,7 +160,7 @@ export function DocumentImportModal({
     } finally {
       setLoading(false);
     }
-  }, [session, templateMappings, variables]);
+  }, [templateMappings, variables]);
 
   useEffect(() => {
     if (!sharedFile) return;

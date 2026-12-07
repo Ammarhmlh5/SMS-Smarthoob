@@ -1,7 +1,6 @@
 import { isLocalApiConfigured, supabase } from './supabase';
 
 export interface MyAccountAccess {
-  is_system_admin: boolean;
   account_status: 'active' | 'suspended';
   status_reason: string | null;
   subscription_status: 'unassigned' | 'pending' | 'active' | 'past_due' | 'cancelled' | 'expired';
@@ -16,7 +15,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function parseAccountAccess(value: unknown): MyAccountAccess {
+export function parseAccountAccess(value: unknown): MyAccountAccess {
   if (!isRecord(value)) throw new Error('استجابة حالة الحساب غير صالحة.');
   const accountStatus = value.account_status;
   const subscriptionStatus = value.subscription_status;
@@ -34,7 +33,6 @@ function parseAccountAccess(value: unknown): MyAccountAccess {
     throw new Error('تعذر التحقق من حالة الحساب والاشتراك.');
   }
   return {
-    is_system_admin: value.is_system_admin === true,
     account_status: accountStatus,
     status_reason: typeof value.status_reason === 'string' ? value.status_reason : null,
     subscription_status: subscriptionStatus,
@@ -50,7 +48,6 @@ function parseAccountAccess(value: unknown): MyAccountAccess {
 export async function getMyAccountAccess(): Promise<MyAccountAccess> {
   if (isLocalApiConfigured) {
     return {
-      is_system_admin: false,
       account_status: 'active',
       status_reason: null,
       subscription_status: 'unassigned',
@@ -66,12 +63,7 @@ export async function getMyAccountAccess(): Promise<MyAccountAccess> {
   if (sessionError) throw sessionError;
   if (!sessionData.session) throw new Error('يجب تسجيل الدخول للتحقق من حالة الحساب.');
 
-  const [accessResult, adminResult] = await Promise.all([
-    supabase.rpc('my_account_access'),
-    supabase.rpc('is_system_admin'),
-  ]);
+  const accessResult = await supabase.rpc('my_account_access');
   if (accessResult.error) throw new Error('تعذر تحميل حالة الحساب من الخادم.', { cause: accessResult.error });
-  if (adminResult.error) throw new Error('تعذر التحقق من صلاحية مدير النظام.', { cause: adminResult.error });
-  const access = parseAccountAccess(accessResult.data);
-  return { ...access, is_system_admin: adminResult.data === true };
+  return parseAccountAccess(accessResult.data);
 }

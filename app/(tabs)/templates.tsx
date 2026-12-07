@@ -41,7 +41,7 @@ type SyncFeedback = {
 
 export default function TemplatesScreen() {
   const insets = useSafeAreaInsets();
-  const { session, accountAccess } = useAuth();
+  const { session } = useAuth();
   const [templates, setTemplates] = useState<MessageTemplate[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -320,7 +320,6 @@ export default function TemplatesScreen() {
               <TemplateForm
                 key={form.mode === 'edit' ? form.template.id : 'create'}
                 template={form.mode === 'edit' ? form.template : null}
-                isSystemAdmin={accountAccess?.is_system_admin === true}
                 initialValues={form.mode === 'create' ? form.initialValues : undefined}
                 onSaved={handleSaved}
                 onCancel={() => setForm({ mode: 'closed' })}

@@ -4,18 +4,16 @@
  * - سحب الرسائل المعلقة من قائمة الانتظار المحلية (SQLite outgoing_messages)
  * - التحقق من صلاحية الإرسال عبر Send Gate
  * - تطبيق سياسة التأخير والتدفق (Throttle Policy)
- * - إرسال الرسائل مباشرة إلى بوابة المستخدم مع ترويسة Authorization
+ * - إرسال الدفعة عبر Mobile Backend المعتمد (hoodhad-send)
  * - تحديث حالات الرسائل (SENT, RETRY_WAITING, FAILED, BLOCKED)
  */
 
 import { database } from './database';
 import type { OutgoingMessage } from './database';
-import {
-  CampaignClaimCheckError,
-  CampaignClaimLostError,
-  sendGatewayMessageWithRetry,
-} from './gatewayDelivery';
+import { CampaignClaimLostError } from './gatewayDelivery';
 import { getGatewayConnection } from './gatewaySettings';
+import { MobileBackendSendError, sendBatchViaMobileBackend } from './mobileBackendSend';
+import { normalizeSmsPhone } from './phoneNumber';
 import { evaluateSendGate } from './sendGuard';
 import { loadSettings } from './settingsStore';
 import type { AppSettings } from './settingsStore';
@@ -71,7 +69,7 @@ export async function dispatchNextBatch(
   const connection = await getGatewayConnection(gatewayId);
 
   // 2. حجز الرسائل المعلقة حصرياً قبل إرسالها لمنع تشغيلها مرتين بالتوازي
-  const batchSize = Math.max(1, settings.batchSize || 50);
+  const batchSize = Math.min(1000, Math.max(1, settings.batchSize || 50));
   const correlationId = createUuid();
   const messages = await database.claimPendingOutgoingMessages(
     batchSize,
@@ -90,8 +88,7 @@ export async function dispatchNextBatch(
   }
   let sentCount = 0;
   let failedCount = 0;
-  let retriedCount = 0;
-  const baseDelay = calculateEffectiveDelayMs(settings, 0);
+  const retriedCount = 0;
   const heartbeat = setInterval(() => {
     void database.refreshClaimedOutgoingMessages(correlationId).catch((error) => {
       console.warn('تعذر تجديد حجز رسائل الحملة:', error);
@@ -99,73 +96,109 @@ export async function dispatchNextBatch(
   }, CAMPAIGN_CLAIM_HEARTBEAT_MS);
 
   try {
-    for (let index = 0; index < messages.length; index += 1) {
-      const msg = messages[index];
+    const validMessages: { msg: OutgoingMessage; phone: string; recipientId: string | null }[] = [];
+
+    for (const msg of messages) {
       const recipientId = getRecipientId(msg);
-      if (index > 0 && baseDelay > 0) await sleep(baseDelay);
+      const started = await database.startClaimedOutgoingMessageAttempt(msg.id, correlationId);
+      if (!started) throw new CampaignClaimLostError();
 
-      let deliveryError: unknown;
-      let deliveryFailed = false;
-      try {
-        await sendGatewayMessageWithRetry(
-          connection,
-          msg.phone,
-          msg.message,
-          Math.max(0, msg.max_retry_attempts - msg.retry_count),
-          settings,
-          async (error) => {
-            retriedCount += 1;
-            const updated = await database.updateOutgoingStatus(msg.id, 'SENDING', {
-              error: error instanceof Error ? error.message : 'تعذر إرسال الرسالة.',
-              correlationId,
-              incrementRetry: true,
-            });
-            if (!updated) throw new CampaignClaimLostError();
-          },
-          fetch,
-          () => database.startClaimedOutgoingMessageAttempt(msg.id, correlationId),
-        );
-      } catch (error) {
-        if (error instanceof CampaignClaimLostError || error instanceof CampaignClaimCheckError) {
-          throw error;
-        }
-        deliveryFailed = true;
-        deliveryError = error;
-      }
-
-      if (deliveryFailed) {
-        const errorMessage =
-          deliveryError instanceof Error ? deliveryError.message : 'تعذر إرسال الرسالة.';
-        const updated = await database.completeOutgoingMessage(
+      const normalizedPhone = normalizeSmsPhone(msg.phone);
+      if (!normalizedPhone || !msg.message.trim()) {
+        const completed = await database.completeOutgoingMessage(
           msg.id,
           'FAILED',
           correlationId,
           recipientId,
-          errorMessage,
+          !normalizedPhone ? 'رقم الهاتف غير صالح لإرسال SMS.' : 'نص الرسالة فارغ.',
         );
-        if (!updated) throw new CampaignClaimLostError();
+        if (!completed) throw new CampaignClaimLostError();
         failedCount += 1;
-      } else {
-        const updated = await database.completeOutgoingMessage(
-          msg.id,
-          'SENT',
-          correlationId,
-          recipientId,
-        );
-        if (!updated) throw new CampaignClaimLostError();
-        sentCount += 1;
+        continue;
       }
 
-      const stats = await database.getCampaignQueueStats(campaignId);
-      onProgress?.({ sent: stats.sent, failed: stats.failed, pending: stats.pending, total: stats.total });
+      validMessages.push({
+        msg,
+        phone: normalizedPhone,
+        recipientId,
+      });
     }
+
+    let blockedByServer: string | null = null;
+    if (validMessages.length > 0) {
+      try {
+        const result = await sendBatchViaMobileBackend({
+          idempotencyKey: correlationId,
+          gatewayId: connection.id,
+          recipients: validMessages.map(({ phone, msg }) => ({
+            phone,
+            message: msg.message.trim(),
+          })),
+        });
+
+        const sentTarget =
+          result.failed === 0
+            ? validMessages.length
+            : Math.max(0, Math.min(validMessages.length, result.sent));
+
+        for (const [index, item] of validMessages.entries()) {
+          if (index < sentTarget) {
+            const updated = await database.completeOutgoingMessage(
+              item.msg.id,
+              'SENT',
+              correlationId,
+              item.recipientId,
+            );
+            if (!updated) throw new CampaignClaimLostError();
+            sentCount += 1;
+          } else {
+            const updated = await database.completeOutgoingMessage(
+              item.msg.id,
+              'FAILED',
+              correlationId,
+              item.recipientId,
+              'تعذر تأكيد إرسال الرسالة عبر خادم الإرسال.',
+            );
+            if (!updated) throw new CampaignClaimLostError();
+            failedCount += 1;
+          }
+        }
+      } catch (error) {
+        const errorMessage =
+          error instanceof Error ? error.message : 'تعذر إرسال الدفعة عبر خادم الإرسال.';
+        const isAuthorizationBlock =
+          error instanceof MobileBackendSendError &&
+          (error.status === 401 || error.status === 403);
+
+        for (const item of validMessages) {
+          const updated = await database.completeOutgoingMessage(
+            item.msg.id,
+            'FAILED',
+            correlationId,
+            item.recipientId,
+            errorMessage,
+          );
+          if (!updated) throw new CampaignClaimLostError();
+          failedCount += 1;
+        }
+
+        if (isAuthorizationBlock) {
+          await database.markOutgoingBlocked(campaignId, errorMessage);
+          blockedByServer = errorMessage;
+        }
+      }
+    }
+
+    const stats = await database.getCampaignQueueStats(campaignId);
+    onProgress?.({ sent: stats.sent, failed: stats.failed, pending: stats.pending, total: stats.total });
 
     return {
       dispatched: messages.length,
       sent: sentCount,
       failed: failedCount,
       retried: retriedCount,
-      blocked: false,
+      blocked: blockedByServer !== null,
+      ...(blockedByServer ? { blockReason: blockedByServer } : {}),
     };
   } finally {
     clearInterval(heartbeat);

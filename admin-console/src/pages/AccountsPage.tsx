@@ -277,6 +277,7 @@ function AccountDrawer({
   const canManageAccountStatus = role === 'system_owner' || role === 'support_admin';
   const canManageSubscriptions = role === 'system_owner' || role === 'billing_admin';
   const canViewAccountAudit = role === 'system_owner';
+  const hasStatusChangeReason = reason.trim().length > 0;
 
   useEffect(() => {
     if (!account || !canManageSubscriptions) return;
@@ -482,10 +483,15 @@ function AccountDrawer({
       {canManageAccountStatus ? (
         <div className="drawer-section">
           <Typography.Title level={5}>صلاحية الحساب</Typography.Title>
+          <Typography.Text type="secondary">
+            سجّل سبب الإجراء ليظهر في سجل التدقيق.
+          </Typography.Text>
           <Input
             value={reason}
             onChange={(event) => setReason(event.target.value)}
-            placeholder="سبب الإجراء (اختياري)"
+            placeholder="سبب الإجراء (مطلوب)"
+            aria-label="سبب الإجراء (مطلوب)"
+            required
             maxLength={500}
             showCount
             className="reason-input"
@@ -494,6 +500,7 @@ function AccountDrawer({
             <Button
               icon={<UnlockOutlined />}
               loading={savingStatus}
+              disabled={!hasStatusChangeReason}
               onClick={() => void changeAccountStatus('active')}
             >
               إعادة تفعيل الحساب
@@ -504,10 +511,19 @@ function AccountDrawer({
               description="سيُمنع الحساب من تسجيل الدخول والوصول إلى بياناته."
               okText="إيقاف الحساب"
               cancelText="إلغاء"
-              okButtonProps={{ danger: true, loading: savingStatus }}
+              okButtonProps={{
+                danger: true,
+                loading: savingStatus,
+                disabled: !hasStatusChangeReason,
+              }}
               onConfirm={() => void changeAccountStatus('suspended')}
             >
-              <Button danger icon={<StopOutlined />} loading={savingStatus}>
+              <Button
+                danger
+                icon={<StopOutlined />}
+                loading={savingStatus}
+                disabled={!hasStatusChangeReason}
+              >
                 إيقاف الحساب
               </Button>
             </Popconfirm>

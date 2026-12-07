@@ -49,9 +49,18 @@ test('rejects admin API routes and client configuration in the mobile bundle', a
     'https://example.test/functions/v1/admin-api',
     'EXPO_PUBLIC_ADMIN_API_URL',
     'VITE_ADMIN_API_URL',
+    'ADMIN_SUPABASE_URL',
+    'ADMIN_SUPABASE_PUBLISHABLE_KEY',
+    'ADMIN_SUPABASE_SERVICE_ROLE_KEY',
+    'GATEWAY_SECRET_KEYRING',
+    'EXTERNAL_ACCOUNT_SECRET_KEYRING',
+    'is_system_admin',
   ]) {
     await withArtifact(Buffer.from(marker), async (root) => {
-      await assert.rejects(auditMobileArtifact(root), /admin-api|ADMIN_API_URL/i);
+      await assert.rejects(
+        auditMobileArtifact(root),
+        /admin-api|ADMIN_API_URL|ADMIN_SUPABASE_|SUPABASE_SERVICE_ROLE_KEY|SECRET_KEYRING|is_system_admin/i,
+      );
     });
   }
 });
