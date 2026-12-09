@@ -1,5 +1,6 @@
 import type { PdfRegion } from './templateMappings.ts';
 import type { PdfTextDocument, PdfTextItem, PdfTextPage } from './pdfRegions.ts';
+import { extractPdfRegionValue } from './pdfRegionGeometry.ts';
 
 export type PdfTextRow = {
   index: number;
@@ -75,4 +76,14 @@ export function extractPdfRegionRows(
           .trim(),
       }));
   });
+}
+
+export function extractPdfRegionValues(
+  document: PdfTextDocument,
+  region: PdfRegion,
+): string[] {
+  if (region.scope === 'rows') {
+    return extractPdfRegionRows(document, region).map((row) => row.value);
+  }
+  return document.pages.map((page) => extractPdfRegionValue(page, region));
 }

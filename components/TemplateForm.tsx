@@ -43,6 +43,14 @@ import {
 } from '@/lib/templates';
 import { PdfRegionSelector } from '@/components/PdfRegionSelector';
 import type { PdfRegion, TemplateVariableMappings } from '@/lib/templateMappings';
+import {
+  AI_QUICK_PROMPTS,
+  analyzeSmsSegments,
+  suggestTemplateVariableMappings,
+  type AiTemplateLanguage,
+  type AiTemplateTone,
+} from '@/lib/templateAi';
+import { generateTemplateWithAi, type AiGenerationMode } from '@/lib/templateAiClient';
 import { colors, fonts, spacing } from '@/constants/theme';
 
 const MAX_TITLE = 100;
@@ -134,6 +142,14 @@ export function TemplateForm({
   const [importingDoc, setImportingDoc] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [aiTone, setAiTone] = useState<AiTemplateTone>('formal');
+  const [aiLanguage, setAiLanguage] = useState<AiTemplateLanguage>('ar');
+  const [aiMode, setAiMode] = useState<AiGenerationMode>('auto');
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiStatus, setAiStatus] = useState<string | null>(null);
+
+  const smsStats = analyzeSmsSegments(body);
 
   const detectedPlaceholders = extractPlaceholders(body);
   const readiness = getTemplateReadiness(title, body, variableMappings);
@@ -154,6 +170,46 @@ export function TemplateForm({
       ? 'حفظ التعديلات'
       : 'حفظ القالب';
   const remainingChars = MAX_BODY - body.length;
+
+  const handleAiSuggest = async () => {
+    setAiLoading(true);
+    setAiStatus(null);
+    setError(null);
+    try {
+      const suggestion = await generateTemplateWithAi(
+        {
+          prompt: aiPrompt,
+          tone: aiTone,
+          language: aiLanguage,
+          columns: extractedColumns.map((col) => ({
+            name: col.rawName || col.name,
+            sampleValues: col.sampleValues.slice(0, 5),
+          })),
+          existingTitle: title,
+          existingBody: body,
+        },
+        aiMode,
+      );
+      if (suggestion.title) setTitle(suggestion.title);
+      setBody(suggestion.body);
+      setVariableMappings((current) => ({
+        ...current,
+        ...suggestion.variableMappings,
+      }));
+      const sourceLabel =
+        suggestion.source === 'external'
+          ? `النموذج الخارجي (${suggestion.provider ?? 'AI'})`
+          : 'الطبقة الداخلية (محلي)';
+      const warningNote = suggestion.warnings.length > 0 ? ` — ${suggestion.warnings.join(' | ')}` : '';
+      setAiStatus(
+        `تم التوليد عبر ${sourceLabel} · ${suggestion.smsSegments.length} حرف (${suggestion.smsSegments.parts} مقطع)${warningNote}`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر توليد القالب بالذكاء الاصطناعي.');
+    } finally {
+      setAiLoading(false);
+    }
+  };
 
   // ==========================================
   // استيراد المستند واستخراج عناوين الأعمدة
@@ -729,6 +785,142 @@ export function TemplateForm({
             </View>
           ) : null}
 
+          {/* المساعد الذكي لإنشاء القالب (طبقتان: داخلي + خارجي) */}
+          <View style={localStyles.aiCard}>
+            <View style={localStyles.fieldLabelRow}>
+              <Sparkles size={16} color={colors.primary[600]} />
+              <Text style={localStyles.fieldLabel}>المساعد الذكي لإنشاء القالب</Text>
+            </View>
+            <TextInput
+              style={localStyles.textInput}
+              value={aiPrompt}
+              onChangeText={setAiPrompt}
+              placeholder="صف القالب المطلوب (مثال: تذكير بسداد الفاتورة)"
+              placeholderTextColor={colors.neutral[500]}
+              textAlign="right"
+            />
+            <View style={localStyles.aiOptionsRow}>
+              {AI_QUICK_PROMPTS.map((preset) => (
+                <Pressable
+                  key={preset.id}
+                  onPress={() => {
+                    setAiPrompt(preset.prompt);
+                    setAiTone(preset.tone);
+                  }}
+                  style={[
+                    localStyles.aiChip,
+                    aiPrompt === preset.prompt && localStyles.aiChipActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      localStyles.aiChipText,
+                      aiPrompt === preset.prompt && localStyles.aiChipTextActive,
+                    ]}
+                  >
+                    {preset.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            <View style={localStyles.aiOptionsRow}>
+              {([
+                { value: 'formal', label: 'رسمي' },
+                { value: 'friendly', label: 'ودي' },
+                { value: 'reminder', label: 'تذكير' },
+                { value: 'short', label: 'مختصر' },
+              ] as const).map((option) => (
+                <Pressable
+                  key={option.value}
+                  onPress={() => setAiTone(option.value)}
+                  style={[
+                    localStyles.aiChip,
+                    aiTone === option.value && localStyles.aiChipActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      localStyles.aiChipText,
+                      aiTone === option.value && localStyles.aiChipTextActive,
+                    ]}
+                  >
+                    {option.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            <View style={localStyles.aiOptionsRow}>
+              {([
+                { value: 'ar', label: 'العربية' },
+                { value: 'en', label: 'English' },
+              ] as const).map((option) => (
+                <Pressable
+                  key={option.value}
+                  onPress={() => setAiLanguage(option.value)}
+                  style={[
+                    localStyles.aiChip,
+                    aiLanguage === option.value && localStyles.aiChipActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      localStyles.aiChipText,
+                      aiLanguage === option.value && localStyles.aiChipTextActive,
+                    ]}
+                  >
+                    {option.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            <View style={localStyles.aiOptionsRow}>
+              {([
+                { value: 'auto', label: 'تلقائي (خارجي ثم داخلي)' },
+                { value: 'internal', label: 'داخلي فقط' },
+                { value: 'external', label: 'خارجي فقط' },
+              ] as const).map((option) => (
+                <Pressable
+                  key={option.value}
+                  onPress={() => setAiMode(option.value)}
+                  style={[
+                    localStyles.aiChip,
+                    aiMode === option.value && localStyles.aiChipActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      localStyles.aiChipText,
+                      aiMode === option.value && localStyles.aiChipTextActive,
+                    ]}
+                  >
+                    {option.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="اقتراح أو تحسين القالب بالذكاء الاصطناعي"
+              onPress={() => void handleAiSuggest()}
+              disabled={aiLoading}
+              style={({ pressed }) => [
+                localStyles.aiActionButton,
+                pressed && localStyles.pressed,
+                aiLoading && localStyles.disabled,
+              ]}
+            >
+              {aiLoading ? (
+                <ActivityIndicator size="small" color={colors.neutral[0]} />
+              ) : (
+                <Sparkles size={16} color={colors.neutral[0]} />
+              )}
+              <Text style={localStyles.aiActionButtonText}>
+                {aiLoading ? 'جاري التوليد...' : 'اقتراح / تحسين القالب'}
+              </Text>
+            </Pressable>
+            {aiStatus ? <Text style={localStyles.aiStatusText}>{aiStatus}</Text> : null}
+          </View>
+
           {/* 1. مربع نص الرسالة المخصص للقالب */}
           <View style={localStyles.fieldWrap}>
             <View style={localStyles.messageHeaderRow}>
@@ -737,7 +929,7 @@ export function TemplateForm({
                 <Text style={localStyles.fieldLabel}>مربع نص الرسالة المخصص للقالب</Text>
               </View>
               <Text style={localStyles.charCount}>
-                {remainingChars} حرف متبقٍّ
+                {remainingChars} حرف متبقٍّ · {smsStats.parts} مقطع ({smsStats.encoding})
               </Text>
             </View>
 
@@ -821,6 +1013,30 @@ export function TemplateForm({
                     <Text style={localStyles.missingVariableText}>{`{{${variable}}}`}</Text>
                   </View>
                 ))}
+                {extractedColumns.length > 0 ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="ربط المتغيرات الناقصة تلقائياً بأعمدة المستند"
+                    onPress={() => {
+                      const nextMappings = suggestTemplateVariableMappings(
+                        body,
+                        extractedColumns.map((col) => ({ name: col.rawName || col.name })),
+                        variableMappings,
+                      );
+                      setVariableMappings(nextMappings);
+                      setAiStatus('تم تطبيق الربط التلقائي للمتغيرات المتطابقة من أعمدة المستند.');
+                    }}
+                    style={({ pressed }) => [
+                      localStyles.aiChip,
+                      localStyles.aiChipActive,
+                      pressed && localStyles.pressed,
+                    ]}
+                  >
+                    <Text style={[localStyles.aiChipText, localStyles.aiChipTextActive]}>
+                      ربط تلقائي بالأعمدة
+                    </Text>
+                  </Pressable>
+                ) : null}
               </View>
             ) : null}
 
@@ -1708,5 +1924,59 @@ const localStyles = StyleSheet.create({
   },
   disabled: {
     opacity: 0.5,
+  },
+  aiCard: {
+    backgroundColor: colors.primary[50],
+    borderWidth: 1,
+    borderColor: colors.primary[200],
+    borderRadius: 12,
+    padding: spacing.sm,
+    gap: 8,
+  },
+  aiOptionsRow: {
+    flexDirection: 'row-reverse',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  aiChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: colors.neutral[0],
+    borderWidth: 1,
+    borderColor: colors.neutral[200],
+  },
+  aiChipActive: {
+    backgroundColor: colors.primary[600],
+    borderColor: colors.primary[600],
+  },
+  aiChipText: {
+    fontFamily: fonts.semibold,
+    fontSize: 12,
+    color: colors.neutral[700],
+  },
+  aiChipTextActive: {
+    color: colors.neutral[0],
+  },
+  aiActionButton: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    height: 40,
+    borderRadius: 10,
+    backgroundColor: colors.primary[600],
+  },
+  aiActionButtonText: {
+    fontFamily: fonts.bold,
+    fontSize: 13,
+    color: colors.neutral[0],
+  },
+  aiStatusText: {
+    fontFamily: fonts.regular,
+    fontSize: 12,
+    color: colors.primary[700],
+    textAlign: 'right',
+    writingDirection: 'rtl',
   },
 });

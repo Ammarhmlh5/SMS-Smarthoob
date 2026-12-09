@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { isLocalAdminPreview } from './localPreview';
 
 const supabaseUrl = import.meta.env.ADMIN_SUPABASE_URL?.trim();
 const supabasePublishableKey = import.meta.env.ADMIN_SUPABASE_PUBLISHABLE_KEY?.trim();
@@ -15,9 +16,9 @@ export const supabase = createClient(
   supabasePublishableKey || 'not-configured',
   {
     auth: {
-      persistSession: true,
-      autoRefreshToken: true,
-      detectSessionInUrl: true,
+      persistSession: !isLocalAdminPreview,
+      autoRefreshToken: !isLocalAdminPreview,
+      detectSessionInUrl: !isLocalAdminPreview,
     },
   },
 );

@@ -62,14 +62,12 @@ function assert(condition: boolean, testName: string) {
 
 async function runTests() {
   const defaultSettings = {
-    apiBaseUrl: 'http://10.0.2.2:8000',
     delayBetweenMs: 500,
     batchSize: 50,
     maxRetryAttempts: 3,
     enableRemoteSend: false,
   };
   const defaultStoredSettings = {
-    apiBaseUrl: null,
     delayBetweenMs: null,
     batchSize: null,
     maxRetryAttempts: null,
@@ -190,7 +188,6 @@ async function runTests() {
 
   // 1.2 فحص حساب التأخير مع Exponential Backoff
   const mockSettings = {
-    apiBaseUrl: 'http://localhost:8000',
     delayBetweenMs: 500,
     batchSize: 50,
     maxRetryAttempts: 3,
@@ -493,7 +490,6 @@ async function runTests() {
       'رسالة اختبار',
       1,
       {
-        apiBaseUrl: 'https://unused.example.test',
         delayBetweenMs: 0,
         batchSize: 10,
         maxRetryAttempts: 1,

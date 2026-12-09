@@ -13,6 +13,7 @@ import {
   shouldRetryUnlinkedStripeSubscription,
   verifyStripeSignature,
 } from './billingPolicy.mjs';
+import { emitEntitlementEvent } from './entitlementEmitter.mjs';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -32,6 +33,8 @@ const paypalClientSecret = Deno.env.get('PAYPAL_CLIENT_SECRET');
 const paypalWebhookId = Deno.env.get('PAYPAL_WEBHOOK_ID');
 const paypalEnvironment = Deno.env.get('PAYPAL_ENVIRONMENT')?.trim().toLowerCase() || 'sandbox';
 const configuredAppUrl = Deno.env.get('BILLING_APP_URL')?.trim() ?? '';
+const mobileInternalApiUrl = Deno.env.get('MOBILE_INTERNAL_API_URL')?.trim() ?? '';
+const commerceServiceSigningKey = Deno.env.get('COMMERCE_SERVICE_SIGNING_KEY')?.trim() ?? '';
 const maxBillingRequestBytes = 1_048_576;
 
 if (!supabaseUrl || !anonKey || !serviceRoleKey) {
@@ -41,6 +44,52 @@ if (!supabaseUrl || !anonKey || !serviceRoleKey) {
 const service = createClient(supabaseUrl, serviceRoleKey, {
   auth: { autoRefreshToken: false, persistSession: false },
 });
+
+async function pushEntitlementProjection({
+  userId,
+  planId,
+  status,
+  endsAt = null,
+  eventId,
+  eventAt,
+}: {
+  userId: string;
+  planId: string | null;
+  status: string;
+  endsAt?: string | null;
+  eventId: string;
+  eventAt: string;
+}): Promise<void> {
+  if (!mobileInternalApiUrl || !commerceServiceSigningKey) return;
+  try {
+    let productCode = 'default';
+    if (planId) {
+      const { data: plan } = await service
+        .from('subscription_plans')
+        .select('code')
+        .eq('id', planId)
+        .maybeSingle();
+      if (typeof plan?.code === 'string' && plan.code.trim()) {
+        productCode = plan.code.trim();
+      }
+    }
+    const parsedTime = Date.parse(eventAt);
+    const version = Number.isFinite(parsedTime) ? Math.max(1, Math.floor(parsedTime / 1000)) : 1;
+    await emitEntitlementEvent({
+      endpointUrl: mobileInternalApiUrl,
+      privateKeyRaw: commerceServiceSigningKey,
+      userId,
+      productCode,
+      status,
+      endsAt,
+      version,
+      eventId,
+      eventAt,
+    });
+  } catch (err) {
+    console.warn('Entitlement projection delivery deferred for reconciliation:', err);
+  }
+}
 
 function getBillingAppUrl(): string {
   if (!configuredAppUrl) {
@@ -365,6 +414,14 @@ async function handlePayPalWebhook(event: JsonRecord, eventCreatedAt: string): P
     .eq('provider', 'paypal')
     .or(providerTimestampFilter(eventCreatedAt));
   requireDatabaseSuccess(updateError, 'PayPal subscription status');
+  await pushEntitlementProjection({
+    userId: linkedSubscription.user_id,
+    planId: linkedSubscription.plan_id,
+    status: nextStatus,
+    endsAt: periodEnd,
+    eventId,
+    eventAt: eventCreatedAt,
+  });
 }
 
 function getBearer(req: Request): string {
@@ -493,6 +550,16 @@ Deno.serve(async (req) => {
             .eq('provider', 'stripe')
             .or(providerTimestampFilter(eventCreatedAt));
           requireDatabaseSuccess(error, 'subscription status');
+          if (current?.user_id) {
+            await pushEntitlementProjection({
+              userId: current.user_id,
+              planId: current.plan_id ?? null,
+              status,
+              endsAt: periodEnd,
+              eventId,
+              eventAt: eventCreatedAt,
+            });
+          }
         }
       }
 
@@ -562,6 +629,16 @@ Deno.serve(async (req) => {
             .eq('provider', 'stripe')
             .or(providerTimestampFilter(eventCreatedAt));
           requireDatabaseSuccess(error, 'invoice subscription status');
+          if (!canceled || !paid) {
+            await pushEntitlementProjection({
+              userId: subscription.user_id,
+              planId: subscription.plan_id ?? null,
+              status: nextStatus,
+              endsAt: subscription.ends_at ?? null,
+              eventId,
+              eventAt: eventCreatedAt,
+            });
+          }
         }
       }
 

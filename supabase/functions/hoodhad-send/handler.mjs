@@ -149,10 +149,25 @@ function assertAccountEntitlement(accountAccess) {
   }
 }
 
+async function computeSendRequestHash({ gatewayId, recipients }) {
+  const canonical = JSON.stringify({
+    gatewayId: gatewayId ?? null,
+    recipients: recipients.map((r) => ({
+      phone: r.phone,
+      message: r.message,
+      name: r.name ?? null,
+    })),
+  });
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 export function createHoodhadSendHandler({
   authenticate,
   getAccountAccess,
   dispatchBatch = null,
+  claimDispatch = null,
+  completeDispatch = null,
   allowedOrigins = new Set(),
 }) {
   return async function handleHoodhadSend(request) {
@@ -190,11 +205,89 @@ export function createHoodhadSendHandler({
         );
       }
 
-      const result = await dispatchBatch({
-        userId: user.id,
-        accountAccess,
-        ...payload,
-      });
+      if (typeof claimDispatch === 'function') {
+        const requestHash = await computeSendRequestHash(payload);
+        const claim = await claimDispatch({
+          userId: user.id,
+          idempotencyKey: payload.idempotencyKey,
+          requestHash,
+          gatewayId: payload.gatewayId,
+          recipientCount: payload.recipients.length,
+        });
+
+        if (claim?.outcome === 'payload_mismatch') {
+          throw new RequestError(
+            'معرف عدم التكرار مستخدم مسبقاً بحمولة مختلفة.',
+            409,
+            'idempotency-payload-mismatch',
+          );
+        }
+        if (claim?.outcome === 'in_flight') {
+          throw new RequestError(
+            'الدفعة قيد المعالجة حالياً؛ انتظر اكتمالها.',
+            409,
+            'dispatch-in-flight',
+          );
+        }
+        if (claim?.outcome === 'uncertain') {
+          throw new RequestError(
+            'نتيجة الإرسال السابقة غير مؤكدة؛ يلزم التحقق قبل إعادة الإرسال لمنع التكرار.',
+            409,
+            'dispatch-outcome-uncertain',
+          );
+        }
+        if (claim?.outcome === 'already_completed') {
+          return respond(
+            request,
+            200,
+            { data: claim.resultJson, idempotentReplay: true },
+            allowedOrigins,
+          );
+        }
+        if (claim?.outcome !== 'claimed') {
+          throw new RequestError(
+            'تعذر حجز معرف عدم التكرار للدفعة.',
+            503,
+            'idempotency-claim-failed',
+          );
+        }
+      }
+
+      let result;
+      try {
+        result = await dispatchBatch({
+          userId: user.id,
+          accountAccess,
+          ...payload,
+        });
+      } catch (dispatchError) {
+        if (typeof completeDispatch === 'function') {
+          const isUncertain =
+            isRecord(dispatchError) && dispatchError.uncertain === true;
+          const errorCode =
+            isRecord(dispatchError) && typeof dispatchError.code === 'string'
+              ? dispatchError.code
+              : 'dispatch-error';
+          await completeDispatch({
+            userId: user.id,
+            idempotencyKey: payload.idempotencyKey,
+            status: isUncertain ? 'uncertain' : 'failed',
+            resultJson: null,
+            errorCode,
+          });
+        }
+        throw dispatchError;
+      }
+
+      if (typeof completeDispatch === 'function') {
+        await completeDispatch({
+          userId: user.id,
+          idempotencyKey: payload.idempotencyKey,
+          status: 'completed',
+          resultJson: result,
+          errorCode: null,
+        });
+      }
 
       return respond(request, 200, { data: result }, allowedOrigins);
     } catch (error) {

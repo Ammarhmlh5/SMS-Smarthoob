@@ -20,6 +20,7 @@ import {
   type AdminChangeRequest,
   type AdminRole,
 } from '../adminApi';
+import { isLocalAdminPreview } from '../localPreview';
 import { supabase } from '../supabase';
 
 type RequestStatus = 'pending' | 'approved' | 'rejected' | 'all';
@@ -72,6 +73,10 @@ export function AdminChangesPage() {
   const canReview = role === 'system_owner';
 
   useEffect(() => {
+    if (isLocalAdminPreview) {
+      setActorId('local-preview-owner');
+      return;
+    }
     let active = true;
     void supabase.auth.getUser().then(({ data, error: identityError }) => {
       if (!active) return;
@@ -109,13 +114,16 @@ export function AdminChangesPage() {
     };
   }, [page, status, refreshKey]);
 
+  useEffect(() => {
+    if (selected && decision) form.resetFields();
+  }, [decision, form, selected]);
+
   const startDecision = (
     request: AdminChangeRequest,
     nextDecision: 'approve' | 'reject',
   ) => {
     setSelected(request);
     setDecision(nextDecision);
-    form.resetFields();
   };
 
   const submitDecision = async ({ reason }: DecisionValues) => {

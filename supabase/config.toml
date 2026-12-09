@@ -10,7 +10,14 @@ verify_jwt = true
 [functions.external-account-secrets]
 verify_jwt = true
 
+[functions.template-ai]
+verify_jwt = true
+
 # Provider webhooks do not use Supabase JWTs; the handler must verify their signatures
 # and authenticate user requests through Supabase Auth before processing them.
 [functions.billing-api]
+verify_jwt = false
+
+# Service-to-service internal endpoint; verifies ES256 service tokens and jti replay in-handler.
+[functions.mobile-internal-api]
 verify_jwt = false

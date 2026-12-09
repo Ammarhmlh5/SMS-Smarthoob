@@ -12,6 +12,11 @@ import {
   resolveAllowedOrigins,
 } from './adminValidation.mjs';
 import { hasAdminMfa } from './authPolicy.mjs';
+import { createAdminMobileBridge } from './mobileBridge.mjs';
+import {
+  generateExternalTemplateSuggestion,
+  TemplateAiError,
+} from '../template-ai/provider.mjs';
 
 type JsonRecord = Record<string, unknown>;
 type AdminRole = 'system_owner' | 'support_admin' | 'billing_admin' | 'audit_reader';
@@ -49,6 +54,10 @@ const { supabaseUrl, anonKey, serviceRoleKey } = getRequiredSupabaseEnvironment(
 const paypalClientId = Deno.env.get('PAYPAL_CLIENT_ID');
 const paypalClientSecret = Deno.env.get('PAYPAL_CLIENT_SECRET');
 const paypalEnvironment = Deno.env.get('PAYPAL_ENVIRONMENT')?.trim().toLowerCase() || 'sandbox';
+const mobileBridge = createAdminMobileBridge({
+  endpointUrl: Deno.env.get('MOBILE_INTERNAL_API_URL'),
+  privateKeyRaw: Deno.env.get('ADMIN_SERVICE_SIGNING_KEY'),
+});
 
 const service = createClient(supabaseUrl, serviceRoleKey, {
   auth: { autoRefreshToken: false, persistSession: false },
@@ -669,6 +678,13 @@ async function handleAction(
     await updateAuthBan(transition.banDuration);
     try {
       await updateControl();
+      if (mobileBridge.isConfigured) {
+        await mobileBridge.syncAccountStatus({
+          userId: targetUserId,
+          status,
+          reason,
+        });
+      }
     } catch (error) {
       try {
         await updateAuthBan(transition.rollbackBanDuration);
@@ -840,6 +856,212 @@ async function handleAction(
       p_offset: pagination.offset,
     });
     return { items };
+  }
+
+  if (action === 'templates.list') {
+    if (mobileBridge.isConfigured) {
+      const result = await mobileBridge.listDefaultTemplates();
+      return { items: Array.isArray(result?.items) ? result.items : [] };
+    }
+    const { data, error } = await service
+      .from('message_templates')
+      .select('id, title, body, variable_mappings, user_id, is_default, created_at, updated_at')
+      .eq('is_default', true)
+      .order('updated_at', { ascending: false });
+    if (error) {
+      console.error('Unable to load default templates:', error);
+      throw new RequestError('تعذر تحميل القوالب الافتراضية.', 503);
+    }
+    return { items: data ?? [] };
+  }
+
+  if (action === 'templates.save') {
+    const id = optionalUuid(body, 'id');
+    const title = requiredString(body, 'title', 100);
+    const templateBody = requiredString(body, 'body', 1000);
+    const reason = requiredString(body, 'reason', 500);
+    const rawMappings = body.variableMappings === undefined ? {} : body.variableMappings;
+    if (!isRecord(rawMappings)) {
+      throw new RequestError('صيغة ربط المتغيرات غير صالحة.', 400);
+    }
+    for (const [key, value] of Object.entries(rawMappings)) {
+      if (!key.trim() || !isRecord(value)) {
+        throw new RequestError('تعريف أحد المتغيرات غير صالح.', 400);
+      }
+    }
+    if (new TextEncoder().encode(JSON.stringify(rawMappings)).byteLength > 16_384) {
+      throw new RequestError('حجم ربط المتغيرات يتجاوز الحد المسموح.', 400);
+    }
+
+    if (mobileBridge.isConfigured) {
+      const remote = await mobileBridge.saveDefaultTemplate({
+        id,
+        actorId,
+        title,
+        body: templateBody,
+        variableMappings: rawMappings,
+      });
+      const item = remote?.item ?? null;
+      if (!item) {
+        throw new RequestError('تعذر حفظ القالب الافتراضي عبر خدمة الهاتف.', 502);
+      }
+      const { error: auditError } = await service.from('admin_audit_log').insert({
+        actor_id: actorId,
+        target_user_id: null,
+        event_type: id ? 'template.default.update' : 'template.default.create',
+        reason,
+        old_values: id ? { id } : {},
+        new_values: item,
+      });
+      if (auditError) {
+        console.error('Unable to log bridged default template save:', auditError);
+      }
+      return { item };
+    }
+
+    if (id) {
+      const { data: existing, error: fetchError } = await service
+        .from('message_templates')
+        .select('id, title, body, variable_mappings, is_default')
+        .eq('id', id)
+        .eq('is_default', true)
+        .maybeSingle();
+      if (fetchError) {
+        console.error('Unable to inspect default template:', fetchError);
+        throw new RequestError('تعذر التحقق من القالب الافتراضي.', 503);
+      }
+      if (!existing) {
+        throw new RequestError('القالب الافتراضي غير موجود.', 404);
+      }
+      const { data: updated, error: updateError } = await service
+        .from('message_templates')
+        .update({
+          title,
+          body: templateBody,
+          variable_mappings: rawMappings,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', id)
+        .eq('is_default', true)
+        .select('id, title, body, variable_mappings, user_id, is_default, created_at, updated_at')
+        .single();
+      if (updateError || !updated) {
+        console.error('Unable to update default template:', updateError);
+        throw new RequestError('تعذر تحديث القالب الافتراضي.', 503);
+      }
+      const { error: auditError } = await service.from('admin_audit_log').insert({
+        actor_id: actorId,
+        target_user_id: null,
+        event_type: 'template.default.update',
+        reason,
+        old_values: existing,
+        new_values: updated,
+      });
+      if (auditError) {
+        console.error('Unable to log default template update:', auditError);
+      }
+      return { item: updated };
+    }
+
+    const { data: inserted, error: insertError } = await service
+      .from('message_templates')
+      .insert({
+        title,
+        body: templateBody,
+        variable_mappings: rawMappings,
+        is_default: true,
+        user_id: actorId,
+      })
+      .select('id, title, body, variable_mappings, user_id, is_default, created_at, updated_at')
+      .single();
+    if (insertError || !inserted) {
+      console.error('Unable to create default template:', insertError);
+      throw new RequestError('تعذر إنشاء القالب الافتراضي.', 503);
+    }
+    const { error: auditError } = await service.from('admin_audit_log').insert({
+      actor_id: actorId,
+      target_user_id: null,
+      event_type: 'template.default.create',
+      reason,
+      old_values: {},
+      new_values: inserted,
+    });
+    if (auditError) {
+      console.error('Unable to log default template create:', auditError);
+    }
+    return { item: inserted };
+  }
+
+  if (action === 'templates.delete') {
+    const id = requiredUuid(body, 'id');
+    const reason = requiredString(body, 'reason', 500);
+    if (mobileBridge.isConfigured) {
+      await mobileBridge.deleteDefaultTemplate({ id });
+      const { error: auditError } = await service.from('admin_audit_log').insert({
+        actor_id: actorId,
+        target_user_id: null,
+        event_type: 'template.default.delete',
+        reason,
+        old_values: { id, is_default: true },
+        new_values: {},
+      });
+      if (auditError) {
+        console.error('Unable to log bridged default template deletion:', auditError);
+      }
+      return { deletedId: id };
+    }
+    const { data: existing, error: fetchError } = await service
+      .from('message_templates')
+      .select('id, title, body, variable_mappings, is_default')
+      .eq('id', id)
+      .eq('is_default', true)
+      .maybeSingle();
+    if (fetchError) {
+      console.error('Unable to find default template for deletion:', fetchError);
+      throw new RequestError('تعذر التحقق من القالب الافتراضي.', 503);
+    }
+    if (!existing) {
+      throw new RequestError('القالب الافتراضي غير موجود.', 404);
+    }
+    const { error: deleteError } = await service
+      .from('message_templates')
+      .delete()
+      .eq('id', id)
+      .eq('is_default', true);
+    if (deleteError) {
+      console.error('Unable to delete default template:', deleteError);
+      throw new RequestError('تعذر حذف القالب الافتراضي.', 503);
+    }
+    const { error: auditError } = await service.from('admin_audit_log').insert({
+      actor_id: actorId,
+      target_user_id: null,
+      event_type: 'template.default.delete',
+      reason,
+      old_values: existing,
+      new_values: {},
+    });
+    if (auditError) {
+      console.error('Unable to log default template deletion:', auditError);
+    }
+    return { deletedId: id };
+  }
+
+  if (action === 'templates.aiSuggest') {
+    try {
+      const suggestion = await generateExternalTemplateSuggestion(body, {
+        TEMPLATE_AI_PROVIDER: Deno.env.get('TEMPLATE_AI_PROVIDER'),
+        TEMPLATE_AI_MODEL: Deno.env.get('TEMPLATE_AI_MODEL'),
+        GEMINI_API_KEY: Deno.env.get('GEMINI_API_KEY'),
+        OPENAI_API_KEY: Deno.env.get('OPENAI_API_KEY'),
+        OPENAI_BASE_URL: Deno.env.get('OPENAI_BASE_URL'),
+      });
+      return { suggestion };
+    } catch (error) {
+      if (error instanceof TemplateAiError) {
+        throw new RequestError(error.message, error.status);
+      }
+      throw new RequestError('تعذر توليد القالب عبر النموذج الخارجي.', 502);
+    }
   }
 
   throw new RequestError('العملية المطلوبة غير مدعومة.', 400);

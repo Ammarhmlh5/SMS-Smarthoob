@@ -155,6 +155,8 @@ textarea {
 }
 
 .admin-content {
+  width: 100%;
+  min-width: 0;
   max-width: 1440px;
   margin: 0 auto;
   padding: 34px;
@@ -162,7 +164,9 @@ textarea {
 
 .page-section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 20px;
+  min-width: 0;
 }
 
 .page-heading {
@@ -220,6 +224,10 @@ textarea {
 }
 
 .page-section .ant-table-wrapper {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
   border: 1px solid #e2e9e6;
   background: #fff;
 }
@@ -268,6 +276,81 @@ textarea {
 
 .reason-input {
   max-width: 100%;
+}
+
+.template-field-mappings {
+  display: grid;
+  gap: 12px;
+  margin: 0 0 20px;
+  padding: 16px;
+  border: 1px solid #dfe7e4;
+  background: #f8faf9;
+}
+
+.template-document-preview,
+.template-field-draft {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid #dfe7e4;
+  background: #f8faf9;
+}
+
+.template-document-preview .ant-typography-paragraph {
+  margin-bottom: 0;
+}
+
+.template-document-preview .ant-table-wrapper {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.default-templates-card .ant-table-wrapper {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.default-templates-page,
+.default-templates-page > .ant-space-item,
+.default-templates-card {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.template-column-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.template-field-draft {
+  border-color: #9dcac2;
+  background: #eef7f4;
+}
+
+.template-field-mapping {
+  display: grid;
+  grid-template-columns: minmax(120px, 0.6fr) minmax(220px, 1fr);
+  align-items: center;
+  gap: 14px;
+}
+
+.template-message-preview {
+  margin: 0 0 20px;
+  padding: 16px;
+  border-top: 2px solid #0f766e;
+  background: #eef7f4;
+}
+
+.template-message-preview .ant-typography:last-child {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
 }
 
 .full-width {
@@ -405,6 +488,20 @@ textarea {
     min-width: 320px;
   }
 
+  .default-templates-card .ant-card-head-wrapper {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .default-templates-card .ant-card-extra {
+    width: 100%;
+    margin-inline-start: 0;
+  }
+
+  .default-templates-card .ant-card-extra .ant-space {
+    flex-wrap: wrap;
+  }
+
   .header-title,
   .admin-identity {
     display: none;
@@ -432,5 +529,10 @@ textarea {
 
   .audit-snapshots {
     grid-template-columns: 1fr;
+  }
+
+  .template-field-mapping {
+    grid-template-columns: 1fr;
+    gap: 8px;
   }
 }

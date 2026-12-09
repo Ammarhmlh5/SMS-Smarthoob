@@ -5,8 +5,9 @@ import {
   extractPdfRegionValue,
   pdfRegionFromTextBounds,
 } from '../lib/pdfRegionGeometry.ts';
-import { extractPdfRegionRows } from '../lib/pdfTextRows.ts';
+import { extractPdfRegionRows, extractPdfRegionValues } from '../lib/pdfTextRows.ts';
 import { isTemplateVariableMappings } from '../lib/templateMappings.ts';
+import { renderTemplateSample } from '../admin-console/src/templateVariables.ts';
 
 test('extracts only text inside a normalized PDF region and joins words in order', () => {
   const value = extractPdfRegionValue({
@@ -73,6 +74,31 @@ test('row scope extracts one aligned value per text row within the selected colu
     { pageNumber: 1, rowIndex: 1, value: '١٠٠' },
     { pageNumber: 1, rowIndex: 2, value: '٢٠٠' },
   ]);
+});
+
+test('admin template previews extract and render a selected PDF row column', () => {
+  const document = {
+    pages: [{
+      width: 100,
+      height: 100,
+      items: [
+        { text: 'المبلغ', left: 70, top: 10, right: 90, bottom: 18 },
+        { text: '١٠٠', left: 70, top: 30, right: 85, bottom: 38 },
+        { text: '٢٠٠', left: 70, top: 50, right: 85, bottom: 58 },
+      ],
+    }],
+  };
+  const region = { left: 0.6, top: 0.2, right: 0.95, bottom: 0.65, scope: 'rows' as const };
+  const values = extractPdfRegionValues(document, region);
+  const message = renderTemplateSample(
+    'المبلغ {{amount}}',
+    { amount: { type: 'pdf-region', region } },
+    {},
+    { amount: values[0] ?? '' },
+  );
+
+  assert.deepEqual(values, ['١٠٠', '٢٠٠']);
+  assert.equal(message, 'المبلغ ١٠٠');
 });
 
 test('text-derived PDF regions stay bounded and select the chosen text item', () => {

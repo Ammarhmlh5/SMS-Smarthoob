@@ -13,7 +13,7 @@ import {
   loadPdfTextDocument,
   type PdfTextDocument,
 } from '@/lib/pdfRegions';
-import { groupPdfTextItemsByRow } from '@/lib/pdfTextRows';
+import { extractInvoicePdfData } from '@/lib/pdfInvoiceRecords';
 
 const bidi = bidiFactory();
 
@@ -308,150 +308,14 @@ export async function analyzePdfDocument(
   options: { allowTextOnly?: boolean } = {},
 ): Promise<{ analysis: DocumentAnalysis; textDocument: PdfTextDocument }> {
   const textDocument = await loadPdfTextDocument(uri);
-  const pages: string[] = [];
-  const pageLines: string[][] = [];
-  const pageNumbers: number[] = [];
-
-  textDocument.pages.forEach((page, pageIndex) => {
-    const orderedLines = groupPdfTextItemsByRow(page)
-      .map((row) =>
-        normalizeArabicDocumentText(
-          row.items.map((item) => item.text).join(' | ').replace(/\s+/g, ' ').trim(),
-        ),
-      )
-      .filter(Boolean);
-    if (orderedLines.length > 0) {
-      pages.push(`صفحة ${pageIndex + 1}\n${orderedLines.join('\n')}`);
-      pageLines.push(orderedLines);
-      pageNumbers.push(pageIndex + 1);
-    }
-  });
-
-  if (pages.length === 0) {
-    throw new Error('لا يحتوي ملف PDF على نص قابل للاستخراج.');
-  }
-
-  const headers = [
-    'رقم الصفحة',
-    'رقم المشترك',
-    'اسم المشترك',
-    'رقم الهاتف',
-    'العنوان',
-    'رقم العداد',
-    'تاريخ الإصدار',
-    'المبلغ المستحق',
-    'المتأخرات',
-    'الاستهلاك',
-    'النص المستخرج',
-  ];
-
-  const extractValue = (text: string, labels: string[], fallback = ''): string => {
-    for (const label of labels) {
-      const match = new RegExp(`${label}[^0-9A-Za-z]*([0-9٠-٩]+(?:[\\s./-][0-9٠-٩]+)*|[^\\n/]{2,80})`, 'u').exec(text);
-      if (match?.[1]?.trim()) return normalizeArabicDocumentText(match[1].trim());
-    }
-    return fallback;
-  };
-
-  const findLine = (lines: string[], labels: string[]): string => {
-    return lines.find((line) =>
-      labels.some((label) => line.includes(label)),
-    ) ?? '';
-  };
-
-  const extractPhoneByLine = (lines: string[]): string => {
-    const line = findLine(lines, ['هاتف المشترك', 'ھاتف المشترك', 'رقم الهاتف']);
-    const numbers = line.match(/(?:\+?966|0?)(?:777|775|773|776|770|771|772|778|779)\d{6,7}|(?:777|775|773|776|770|771|772|778|779)\d{6,7}/g);
-    return numbers?.[0] ?? '';
-  };
-
-  const extractSubscriberByLine = (lines: string[]): string => {
-    const line = findLine(lines, ['رقم المشترك']);
-    const threeDigit = line.match(/\b\d{3}\b/g);
-    if (threeDigit?.[0]) return threeDigit[0];
-    const numbers = line.match(/\d{1,6}/g) ?? [];
-    return numbers.find((number) => number.length >= 2 && number.length <= 3) ?? '';
-  };
-
-  const extractBeforeLabel = (lines: string[], labels: string[]): string => {
-    const line = findLine(lines, labels);
-    if (!line) return '';
-    const labelIndex = labels
-      .map((label) => line.indexOf(label))
-      .filter((index) => index >= 0)
-      .sort((a, b) => a - b)[0];
-    if (labelIndex === undefined) return '';
-    const before = line.slice(0, labelIndex);
-    const parts = before
-      .split(/\||\/+/)
-      .map((part) => normalizeArabicDocumentText(part).trim())
-      .filter((part) => part.length >= 2 && !/^\d+$/.test(part));
-    return parts.reverse().find((part) =>
-      /[\u0600-\u06FF]/.test(part) && part.length >= 3,
-    ) ?? '';
-  };
-
-  const extractMeterByLine = (lines: string[]): string => {
-    const line = findLine(lines, ['رقم العداد']);
-    const numbers = line.match(/\d{6,14}/g);
-    return numbers?.[0] ?? '';
-  };
-
-  const records: Record<string, string>[] = pages.map((text, index) => {
-    const pageText = normalizeArabicDocumentText(text);
-    const lines = pageLines[index] ?? [];
-    const phone = extractPhoneByLine(lines);
-    const subscriber = extractSubscriberByLine(lines)
-      || pageText.match(/(\d{3})[\s|/]{0,20}(?:التعرفة|التعرفه)/)?.[1]
-      || pageText.match(/فاتـ?ورة[^0-9]*20\d{2}[^0-9]*(\d{3})/)?.[1]
-      || '';
-    const name = extractBeforeLabel(lines, ['إسم المشترك', 'اسم المشترك']);
-    const address = extractBeforeLabel(lines, ['العنوان']);
-    const meter = extractMeterByLine(lines)
-      || pageText.match(/\b\d{12}\b/)?.[0]
-      || '';
-    const date = pageText.match(/20\d{2}[/-]\d{1,2}[/-]\d{1,2}/)?.[0] ?? '';
-    return {
-      'رقم الصفحة': String(pageNumbers[index]),
-      'رقم المشترك': subscriber,
-      'اسم المشترك': name,
-      'رقم الهاتف': phone,
-      'العنوان': address,
-      'رقم العداد': meter,
-      'تاريخ الإصدار': date,
-      'المبلغ المستحق': extractValue(
-        pageText,
-        ['المبلغ المستحق', 'الرصيد المستحق', 'المبلغ المطلوب'],
-        '',
-      ),
-      'المتأخرات': extractValue(pageText, ['المتأخرات'], ''),
-      'الاستهلاك': extractValue(pageText, ['الاستهلاك'], ''),
-      'النص المستخرج': pageText,
-    };
-  });
-
-  const invoiceRecords = records.filter((record) =>
-    record['النص المستخرج'] &&
-    !record['النص المستخرج'].includes('نهاية بيانات الكاشف') &&
-    (
-      record['رقم المشترك'] ||
-      record['اسم المشترك'] ||
-      record['رقم الهاتف'] ||
-      record['العنوان']
-    ),
-  );
-  const hasRealData = invoiceRecords.length > 0;
-  if (!hasRealData && !options.allowTextOnly) {
-    throw new Error('تم قراءة ملف PDF، لكن لم يتم العثور على حقول فاتورة واضحة مثل رقم المشترك أو الاسم أو الهاتف.');
-  }
-  const analysisRecords = hasRealData ? invoiceRecords : records;
+  const { columns, records } = extractInvoicePdfData(textDocument, fileName, options);
 
   const columnInfo: Record<string, ColumnInfo> = {};
-  for (const header of headers) {
-    columnInfo[header] = analyzeColumn(header, analysisRecords.map((row) => row[header] || ''));
+  for (const header of columns) {
+    columnInfo[header] = analyzeColumn(header, records.map((row) => row[header] || ''));
   }
   return {
-    analysis: buildDocumentAnalysis(headers, analysisRecords, columnInfo, fileName),
+    analysis: buildDocumentAnalysis(columns, records, columnInfo, fileName),
     textDocument,
   };
 }

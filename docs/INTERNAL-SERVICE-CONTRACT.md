@@ -8,7 +8,7 @@
 
 | المستدعي | المستقبل | `aud` | النطاقات |
 |---|---|---|---|
-| Admin API | Mobile API | `mobile-api` | `account.status.write`, `entitlement.snapshot.write` |
+| Admin API | Mobile API | `mobile-api` | `account.status.write`, `entitlement.snapshot.write`, `templates.default.read`, `templates.default.write` |
 | Commerce API | Mobile API | `mobile-api` | `entitlement.write`, `entitlement.reconcile` |
 | Admin API | Commerce API | `commerce-api` | `catalog.write`, `subscription.manual.write` |
 
@@ -49,6 +49,8 @@
 |---|---|---|---|---|
 | `account.status.write` | تعليق أو تنشيط حساب هاتفي | 64 KiB | يحدد ببيئة الهاتف | 200 أو 4xx محدد |
 | `entitlement.snapshot.write` | تحديث إسقاط استحقاق منجزة | 64 KiB | يحدد ببيئة الهاتف | 200 أو 409 عند تعارض الإصدار |
+| `templates.default.read` | قراءة القوالب الافتراضية المشتركة | 64 KiB | يحدد ببيئة الهاتف | 200 مع قائمة القوالب |
+| `templates.default.write` | إنشاء/تعديل/حذف قالب افتراضي مشترك | 64 KiB | منخفض ومركزي للإدارة | 200 أو 400/404 عند عدم الصلاحية |
 | `entitlement.write` | تسجيل حدث استحقاق تجاري | 64 KiB | يحدد بالـoutbox | 200 أو 409 عند تكرار أو قِدم الحدث |
 | `entitlement.reconcile` | مصالحة حدث متأخر أو ناقص | 64 KiB | دفعات محدودة | 200 أو 429 مع Retry-After |
 | `catalog.write` | تحديث منتج أو باقة مرخصة | 64 KiB | منخفض ومريح للتغيير الإداري | 200 أو 409 عند تغير لقطة الطلب |

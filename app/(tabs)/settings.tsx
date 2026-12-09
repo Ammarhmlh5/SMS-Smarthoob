@@ -8,17 +8,14 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  Bot,
   CircleCheck,
   CircleDashed,
   CreditCard,
   Database,
-  Globe,
   LogOut,
   Plus,
   RefreshCw,
@@ -34,9 +31,8 @@ import { SendingPreferencesForm } from '@/components/SendingPreferencesForm';
 import { fetchGatewaySettings, saveDefaultGatewayConnection } from '@/lib/gatewaySettings';
 import type { GatewayConnection, GatewaySettings } from '@/lib/gatewaySettings';
 import { database } from '@/lib/database';
-import { checkHealth, setApiBaseUrl } from '@/lib/api';
 import { isLocalApiConfigured, supabase } from '@/lib/supabase';
-import { loadSettings, saveApiBaseUrl, DEFAULT_SETTINGS } from '@/lib/settingsStore';
+import { loadSettings, DEFAULT_SETTINGS } from '@/lib/settingsStore';
 import type { AppSettings } from '@/lib/settingsStore';
 import { invokeBilling, type BillingPlan, type BillingSubscription } from '@/lib/billing';
 import { colors, fonts, spacing } from '@/constants/theme';
@@ -77,11 +73,6 @@ export default function SettingsScreen() {
   const [syncing, setSyncing] = useState<boolean>(false);
   const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
   const [lastSyncTime, setLastSyncTime] = useState<Date | null>(null);
-
-  // ─── خادم الذكاء الاصطناعي ──────────────────────────────────────────────────
-  const [apiUrl, setApiUrl] = useState<string>(DEFAULT_SETTINGS.apiBaseUrl);
-  const [checkingBackend, setCheckingBackend] = useState<boolean>(false);
-  const [backendStatus, setBackendStatus] = useState<'idle' | 'online' | 'offline'>('idle');
 
   // ─── تحميل البيانات ──────────────────────────────────────────────────────────
 
@@ -139,8 +130,6 @@ export default function SettingsScreen() {
 
     if (localSettingsResult.status === 'fulfilled') {
       setAppSettings(localSettingsResult.value);
-      setApiUrl(localSettingsResult.value.apiBaseUrl);
-      setApiBaseUrl(localSettingsResult.value.apiBaseUrl);
     } else {
       setLoadError(
         localSettingsResult.reason instanceof Error
@@ -301,24 +290,6 @@ export default function SettingsScreen() {
       setBillingActionError(error instanceof Error ? error.message : 'تعذر فتح إدارة الاشتراك.');
     } finally {
       setBillingBusy(false);
-    }
-  };
-
-  // ─── معالجات خادم الذكاء الاصطناعي ──────────────────────────────────────────
-
-  const handleTestBackend = async () => {
-    setCheckingBackend(true);
-    const trimmedUrl = apiUrl.trim();
-    setApiBaseUrl(trimmedUrl);
-    try {
-      await saveApiBaseUrl(trimmedUrl);
-      setAppSettings((prev) => ({ ...prev, apiBaseUrl: trimmedUrl }));
-      await checkHealth();
-      setBackendStatus('online');
-    } catch {
-      setBackendStatus('offline');
-    } finally {
-      setCheckingBackend(false);
     }
   };
 
@@ -766,68 +737,6 @@ export default function SettingsScreen() {
                 </Pressable>
               </View>
             </View>
-
-            {/* ── 4. خادم الذكاء الاصطناعي ── */}
-            <View style={styles.card}>
-              <View style={styles.sectionHeaderRow}>
-                <View style={styles.sectionTitleGroup}>
-                  <Bot size={20} color={colors.primary[700]} strokeWidth={2} />
-                  <Text style={styles.sectionTitle}>خادم الذكاء الاصطناعي (FastAPI Backend)</Text>
-                </View>
-              </View>
-              <Text style={styles.cardDescription}>
-                يستخدم لتحليل مستندات PDF/Excel واكتشاف الأعمدة تلقائياً واقتراح القوالب باللغة العربية.
-              </Text>
-
-              <View style={styles.inputWrap}>
-                <Text style={styles.inputLabel}>عنوان الخادم (API Base URL):</Text>
-                <TextInput
-                  value={apiUrl}
-                  onChangeText={(text) => {
-                    setApiUrl(text);
-                    setBackendStatus('idle');
-                  }}
-                  placeholder="http://10.0.2.2:8000"
-                  placeholderTextColor={colors.neutral[400]}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  style={styles.textInput}
-                />
-              </View>
-
-              <View style={styles.backendStatusRow}>
-                <Pressable
-                  onPress={handleTestBackend}
-                  disabled={checkingBackend}
-                  style={({ pressed }) => [
-                    styles.testButton,
-                    pressed && styles.pressed,
-                    checkingBackend && styles.disabled,
-                  ]}
-                >
-                  {checkingBackend ? (
-                    <ActivityIndicator color={colors.primary[700]} size="small" />
-                  ) : (
-                    <>
-                      <Globe size={16} color={colors.primary[700]} strokeWidth={2} />
-                      <Text style={styles.testButtonText}>حفظ واختبار الاتصال</Text>
-                    </>
-                  )}
-                </Pressable>
-
-                {backendStatus === 'online' ? (
-                  <View style={[styles.statusBadge, styles.statusBadgeOnline]}>
-                    <CircleCheck size={14} color={colors.success[600]} strokeWidth={2} />
-                    <Text style={styles.statusBadgeTextOnline}>متصل وجاهز</Text>
-                  </View>
-                ) : backendStatus === 'offline' ? (
-                  <View style={[styles.statusBadge, styles.statusBadgeOffline]}>
-                    <CircleDashed size={14} color={colors.error[600]} strokeWidth={2} />
-                    <Text style={styles.statusBadgeTextOffline}>غير متصل (المحلل المحلي نشط)</Text>
-                  </View>
-                ) : null}
-              </View>
-            </View>
           </>
         )}
       </ScrollView>
@@ -1241,74 +1150,6 @@ const styles = StyleSheet.create({
     fontFamily: fonts.semibold,
     fontSize: 13,
     color: colors.error[600],
-  },
-  // ─── خادم الذكاء الاصطناعي ───────────────────────────────────────────────────
-  inputWrap: {
-    gap: 4,
-  },
-  inputLabel: {
-    fontFamily: fonts.semibold,
-    fontSize: 13,
-    color: colors.neutral[700],
-    textAlign: 'right',
-  },
-  textInput: {
-    fontFamily: fonts.regular,
-    fontSize: 14,
-    paddingHorizontal: spacing.sm,
-    height: 44,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: colors.neutral[200],
-    backgroundColor: colors.neutral[50],
-    color: colors.neutral[900],
-    writingDirection: 'ltr',
-  },
-  backendStatusRow: {
-    flexDirection: 'row-reverse',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 4,
-  },
-  testButton: {
-    flexDirection: 'row-reverse',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: spacing.sm,
-    height: 40,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: colors.primary[200],
-    backgroundColor: colors.primary[50],
-  },
-  testButtonText: {
-    fontFamily: fonts.semibold,
-    fontSize: 13,
-    color: colors.primary[700],
-  },
-  statusBadge: {
-    flexDirection: 'row-reverse',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-  },
-  statusBadgeOnline: {
-    backgroundColor: colors.success[50],
-  },
-  statusBadgeOffline: {
-    backgroundColor: colors.neutral[100],
-  },
-  statusBadgeTextOnline: {
-    fontFamily: fonts.semibold,
-    fontSize: 12,
-    color: colors.success[600],
-  },
-  statusBadgeTextOffline: {
-    fontFamily: fonts.semibold,
-    fontSize: 12,
-    color: colors.neutral[600],
   },
   // ─── Modal ───────────────────────────────────────────────────────────────────
   modalOverlay: {

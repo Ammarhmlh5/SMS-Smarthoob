@@ -3,7 +3,7 @@
  * Allows user to import a document and map variables to columns
  */
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
   ArrowRight,
@@ -34,6 +34,11 @@ import {
   type DocumentMessageMode,
   type DocumentRecipientMapping,
 } from '@/lib/documentRecipients';
+import {
+  rankTemplatesForDocument,
+  type DocumentSelectionTemplateInput,
+  type TemplateMatchCandidate,
+} from '@/lib/templateAi';
 
 const DEFAULT_CONNECTION_REQUIRED_MESSAGE = 'اضبط خدمة الإرسال الافتراضية من الإعدادات أولاً.';
 
@@ -55,6 +60,10 @@ type Props = {
   ) => Promise<void>;
   canSendDirectly?: boolean;
   directSendProgress?: { sent: number; failed: number; processed: number; total: number };
+  availableTemplates?: DocumentSelectionTemplateInput[];
+  selectedTemplateId?: string;
+  onSelectRecommendedTemplate?: (candidate: TemplateMatchCandidate) => void;
+  onOpenTemplates?: () => void;
   onOpenSettings?: () => void;
   onCancel: () => void;
 };
@@ -69,6 +78,10 @@ export function DocumentImportModal({
   onDirectSend,
   canSendDirectly = false,
   directSendProgress,
+  availableTemplates,
+  selectedTemplateId,
+  onSelectRecommendedTemplate,
+  onOpenTemplates,
   onOpenSettings,
   onCancel,
 }: Props) {
@@ -174,6 +187,21 @@ export function DocumentImportModal({
     directRecordsListRef.current?.scrollToOffset({ offset: 0, animated: false });
   }, [document]);
 
+  const templateRecommendation = useMemo(() => {
+    if (!document || !availableTemplates?.length) return null;
+    return rankTemplatesForDocument(
+      {
+        fileName: document.fileName,
+        columns: document.columns.map((name) => ({
+          name,
+          type: document.columnInfo[name]?.type,
+          sampleValues: document.columnInfo[name]?.sampleValues,
+        })),
+      },
+      availableTemplates,
+    );
+  }, [availableTemplates, document]);
+
   const handlePickDocument = async () => {
     setLoading(true);
     setError(null);
@@ -193,6 +221,76 @@ export function DocumentImportModal({
       [variable]: column
     }));
     setError(null);
+  };
+
+  const handleSelectRecommendedTemplate = () => {
+    const candidate = templateRecommendation?.recommendedTemplate;
+    if (!candidate || !onSelectRecommendedTemplate) return;
+
+    setManualMappings(Object.fromEntries(
+      Object.entries(candidate.variableMappings)
+        .filter((entry): entry is [string, { type: 'column'; column: string }] =>
+          entry[1].type === 'column')
+        .map(([variable, mapping]) => [variable, mapping.column]),
+    ));
+    onSelectRecommendedTemplate(candidate);
+    setError(null);
+  };
+
+  const renderTemplateRecommendation = () => {
+    if (!templateRecommendation || !availableTemplates?.length) return null;
+
+    const candidate = templateRecommendation.recommendedTemplate;
+    if (!candidate) {
+      return templateRecommendation.shouldGenerateNew && onOpenTemplates ? (
+        <View style={[styles.recommendationCard, styles.recommendationCardWarning]}>
+          <Text style={styles.recommendationTitle}>لم نعثر على قالب مناسب للمستند</Text>
+          <Text style={styles.recommendationText}>
+            افتح تبويب القوالب لإنشاء قالب مناسب، ثم أعد استيراد المستند.
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            onPress={onOpenTemplates}
+            style={({ pressed }) => [styles.recommendationButton, pressed && styles.pressed]}
+          >
+            <Text style={styles.recommendationButtonText}>فتح تبويب القوالب</Text>
+          </Pressable>
+        </View>
+      ) : null;
+    }
+
+    if (!onSelectRecommendedTemplate) return null;
+    const alreadySelected = selectedTemplateId === candidate.templateId;
+
+    return (
+      <View style={styles.recommendationCard}>
+        <Text style={styles.recommendationTitle}>القالب المقترح تلقائياً</Text>
+        <Text style={styles.recommendationText}>
+          {candidate.title} · تطابق {candidate.score}% · ثقة {
+            candidate.confidence === 'high' ? 'عالية' :
+              candidate.confidence === 'medium' ? 'متوسطة' : 'منخفضة'
+          }
+        </Text>
+        {candidate.reasons.length > 0 ? (
+          <Text style={styles.recommendationHint}>{candidate.reasons.join(' · ')}</Text>
+        ) : null}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ disabled: alreadySelected }}
+          disabled={alreadySelected}
+          onPress={handleSelectRecommendedTemplate}
+          style={({ pressed }) => [
+            styles.recommendationButton,
+            alreadySelected && styles.recommendationButtonDisabled,
+            pressed && !alreadySelected && styles.pressed,
+          ]}
+        >
+          <Text style={styles.recommendationButtonText}>
+            {alreadySelected ? 'القالب المختار هو الأنسب' : 'استخدام القالب المقترح'}
+          </Text>
+        </Pressable>
+      </View>
+    );
   };
 
   const getValidatedMappings = () => {
@@ -517,6 +615,7 @@ export function DocumentImportModal({
         <View style={styles.directMappingLayout}>
           <View style={styles.directListHeader}>
             {documentInfo}
+            {renderTemplateRecommendation()}
             {mappingFields}
             <View style={styles.previewSection}>
               <Text style={styles.sectionTitle}>
@@ -653,6 +752,7 @@ export function DocumentImportModal({
       <ScrollView style={styles.mappingScroll} showsVerticalScrollIndicator={false}>
         <View style={styles.stepContent}>
           {documentInfo}
+          {renderTemplateRecommendation()}
           {mappingFields}
 
           <View style={styles.previewSection}>
@@ -982,6 +1082,57 @@ const styles = StyleSheet.create({
     padding: spacing.sm,
     borderRadius: 12,
     width: '100%',
+  },
+  recommendationCard: {
+    gap: spacing.xs,
+    borderWidth: 1,
+    borderColor: colors.primary[200],
+    borderRadius: 12,
+    backgroundColor: colors.primary[50],
+    padding: spacing.sm,
+  },
+  recommendationCardWarning: {
+    borderColor: colors.warning[500],
+    backgroundColor: colors.warning[500] + '12',
+  },
+  recommendationTitle: {
+    fontFamily: fonts.bold,
+    fontSize: 14,
+    color: colors.neutral[900],
+    textAlign: 'right',
+    writingDirection: 'rtl',
+  },
+  recommendationText: {
+    fontFamily: fonts.semibold,
+    fontSize: 13,
+    color: colors.neutral[700],
+    textAlign: 'right',
+    writingDirection: 'rtl',
+  },
+  recommendationHint: {
+    fontFamily: fonts.regular,
+    fontSize: 12,
+    lineHeight: 18,
+    color: colors.neutral[600],
+    textAlign: 'right',
+    writingDirection: 'rtl',
+  },
+  recommendationButton: {
+    alignSelf: 'flex-start',
+    minHeight: 36,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.sm,
+    borderRadius: 9,
+    backgroundColor: colors.primary[700],
+  },
+  recommendationButtonDisabled: {
+    backgroundColor: colors.neutral[400],
+  },
+  recommendationButtonText: {
+    fontFamily: fonts.semibold,
+    fontSize: 12,
+    color: colors.neutral[0],
+    writingDirection: 'rtl',
   },
   docName: {
     flex: 1,

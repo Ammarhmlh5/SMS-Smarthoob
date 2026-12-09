@@ -1,7 +1,6 @@
 import type { AppSettings } from './settingsStore';
 
 export type StoredSettingValues = {
-  apiBaseUrl: string | null;
   delayBetweenMs: string | null;
   batchSize: string | null;
   maxRetryAttempts: string | null;
@@ -32,9 +31,6 @@ export function validateSettings(settings: Partial<AppSettings>): string | null 
       settings.maxRetryAttempts > 10)
   ) {
     return 'محاولات إعادة الإرسال يجب أن تكون عدداً صحيحاً بين 0 و 10';
-  }
-  if (settings.apiBaseUrl !== undefined && settings.apiBaseUrl.trim().length === 0) {
-    return 'عنوان الخادم لا يمكن أن يكون فارغاً';
   }
   if (
     settings.enableRemoteSend !== undefined &&
@@ -74,11 +70,6 @@ export function parseStoredSettings(
   values: StoredSettingValues,
   defaults: AppSettings,
 ): AppSettings {
-  const apiBaseUrl = values.apiBaseUrl === null
-    ? defaults.apiBaseUrl
-    : values.apiBaseUrl.trim();
-  if (!apiBaseUrl) throw new Error('عنوان خادم التحليل المحفوظ فارغ.');
-
   const enableRemoteSend = values.enableRemoteSend === null
     ? defaults.enableRemoteSend
     : values.enableRemoteSend === 'true'
@@ -91,7 +82,6 @@ export function parseStoredSettings(
   }
 
   return {
-    apiBaseUrl,
     delayBetweenMs: parseIntegerSetting(
       values.delayBetweenMs,
       defaults.delayBetweenMs,

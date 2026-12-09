@@ -1,9 +1,13 @@
 import type { AuthProvider } from '@refinedev/core';
 import { invokeAdmin, type AdminAuthStatus } from './adminApi';
+import { isLocalAdminPreview } from './localPreview';
 import { supabase } from './supabase';
 
 export const authProvider: AuthProvider = {
   login: async ({ email, password }) => {
+    if (isLocalAdminPreview) {
+      return { success: true, redirectTo: '/accounts' };
+    }
     if (typeof email !== 'string' || typeof password !== 'string') {
       return {
         success: false,
@@ -39,12 +43,16 @@ export const authProvider: AuthProvider = {
     }
   },
   logout: async () => {
+    if (isLocalAdminPreview) {
+      return { success: true, redirectTo: '/login' };
+    }
     const { error } = await supabase.auth.signOut();
     return error
       ? { success: false, error: { name: 'LogoutError', message: error.message } }
       : { success: true, redirectTo: '/login' };
   },
   check: async () => {
+    if (isLocalAdminPreview) return { authenticated: true };
     const { data, error } = await supabase.auth.getSession();
     if (error || !data.session) {
       return { authenticated: false, redirectTo: '/login' };
@@ -77,6 +85,9 @@ export const authProvider: AuthProvider = {
   },
   onError: async (error) => ({ error }),
   getIdentity: async () => {
+    if (isLocalAdminPreview) {
+      return { id: 'local-preview-owner', name: 'معاينة محلية', email: 'preview@example.test' };
+    }
     const { data, error } = await supabase.auth.getUser();
     if (error) throw error;
     return data.user
@@ -84,6 +95,7 @@ export const authProvider: AuthProvider = {
       : null;
   },
   getPermissions: async () => {
+    if (isLocalAdminPreview) return 'system_owner';
     const status = await invokeAdmin<AdminAuthStatus>({ action: 'auth.status' });
     return status.role;
   },

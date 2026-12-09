@@ -1,4 +1,5 @@
 import { FunctionsHttpError } from '@supabase/supabase-js';
+import { invokeLocalPreview, isLocalAdminPreview } from './localPreview';
 import { isSupabaseConfigured, supabase } from './supabase';
 
 export interface AdminAccount {
@@ -83,9 +84,24 @@ export type AdminAccountAuditEvent = Pick<
   'id' | 'event_type' | 'reason' | 'created_at'
 >;
 
+export interface DefaultTemplate {
+  id: string;
+  title: string;
+  body: string;
+  variable_mappings: Record<string, Record<string, unknown>>;
+  user_id: string;
+  is_default: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
 export async function invokeAdmin<T>(
   body: Record<string, unknown>,
 ): Promise<T> {
+  if (isLocalAdminPreview) {
+    return invokeLocalPreview<T>(body);
+  }
+
   if (!isSupabaseConfigured) {
     throw new Error('إعداد الاتصال بمشروع Supabase غير مكتمل.');
   }

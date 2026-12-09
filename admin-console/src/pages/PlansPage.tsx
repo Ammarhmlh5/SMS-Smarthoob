@@ -311,7 +311,7 @@ export function PlansPage() {
               { type: 'number', min: 0.5, message: 'الحد الأدنى 0.50 دولار.' },
             ]}
           >
-            <InputNumber min={0.5} step={1} precision={2} addonBefore="$" addonAfter="/ شهر" style={{ width: '100%' }} />
+            <InputNumber min={0.5} step={1} precision={2} prefix="$" suffix="/ شهر" style={{ width: '100%' }} />
           </Form.Item>
           <Form.Item
             name="stripePriceId"

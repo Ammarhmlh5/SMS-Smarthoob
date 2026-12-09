@@ -1,9 +1,10 @@
 import type { ReactNode } from 'react';
 import { useState } from 'react';
 import { useNavigate, useLocation } from 'react-router';
-import { Layout, Menu, Button, Drawer } from 'antd';
+import { Alert, Layout, Menu, Button, Drawer } from 'antd';
 import {
   AuditOutlined,
+  FileTextOutlined,
   LogoutOutlined,
   MenuOutlined,
   SafetyCertificateOutlined,
@@ -13,6 +14,7 @@ import {
 } from '@ant-design/icons';
 import { useLogout, usePermissions } from '@refinedev/core';
 import type { AdminRole } from '../adminApi';
+import { isLocalAdminPreview } from '../localPreview';
 
 const navigation = [
   {
@@ -26,6 +28,12 @@ const navigation = [
     icon: <SafetyCertificateOutlined />,
     label: 'الباقات والاشتراكات',
     roles: ['system_owner', 'billing_admin'] as AdminRole[],
+  },
+  {
+    key: '/templates',
+    icon: <FileTextOutlined />,
+    label: 'القوالب الافتراضية',
+    roles: ['system_owner'] as AdminRole[],
   },
   {
     key: '/admin-changes',
@@ -96,24 +104,39 @@ export function AdminLayout({ children }: { children: ReactNode }) {
           <div className="header-actions">
             <span className="admin-identity">
               <span className="online-dot" />
-              {{
-                system_owner: 'مالك النظام',
-                support_admin: 'دعم الحسابات',
-                billing_admin: 'إدارة الفوترة',
-                audit_reader: 'مراجع التدقيق',
-              }[role ?? 'support_admin']}
+              {isLocalAdminPreview
+                ? 'معاينة محلية'
+                : ({
+                    system_owner: 'مالك النظام',
+                    support_admin: 'دعم الحسابات',
+                    billing_admin: 'إدارة الفوترة',
+                    audit_reader: 'مراجع التدقيق',
+                  }[role ?? 'support_admin'])}
             </span>
-            <Button
-              type="text"
-              icon={<LogoutOutlined />}
-              loading={isLoading}
-              onClick={() => logout()}
-            >
-              تسجيل الخروج
-            </Button>
+            {!isLocalAdminPreview ? (
+              <Button
+                type="text"
+                icon={<LogoutOutlined />}
+                loading={isLoading}
+                onClick={() => logout()}
+              >
+                تسجيل الخروج
+              </Button>
+            ) : null}
           </div>
         </Layout.Header>
-        <Layout.Content className="admin-content">{children}</Layout.Content>
+        <Layout.Content className="admin-content">
+          {isLocalAdminPreview ? (
+            <Alert
+              type="warning"
+              showIcon
+              message="وضع معاينة محلي — بيانات وهمية"
+              description="لا يتصل هذا الوضع بـSupabase. حفظ قوالب المعاينة يبقى مؤقتاً في ذاكرة الصفحة ويُمحى عند تحديثها."
+              className="page-alert"
+            />
+          ) : null}
+          {children}
+        </Layout.Content>
       </Layout>
       <Drawer
         title="إدارة النظام"

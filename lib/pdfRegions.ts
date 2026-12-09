@@ -1,10 +1,9 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { Platform } from 'react-native';
-import type { PdfRegion } from '@/lib/templateMappings';
-import { calculatePdfTextBounds, extractPdfRegionValue } from '@/lib/pdfRegionGeometry';
-import { extractPdfRegionRows } from './pdfTextRows';
+import { calculatePdfTextBounds } from './pdfRegionGeometry';
 
 export { extractPdfRegionRows } from './pdfTextRows';
+export { extractPdfRegionValues } from './pdfTextRows';
 export type { PdfRegionRowValue, PdfTextRow } from './pdfTextRows';
 
 export type PdfTextItem = {
@@ -71,14 +70,4 @@ export async function loadPdfTextDocument(uri: string): Promise<PdfTextDocument>
   }
 
   return { pages };
-}
-
-export function extractPdfRegionValues(
-  document: PdfTextDocument,
-  region: PdfRegion,
-): string[] {
-  if (region.scope === 'rows') {
-    return extractPdfRegionRows(document, region).map((row) => row.value);
-  }
-  return document.pages.map((page) => extractPdfRegionValue(page, region));
 }

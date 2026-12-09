@@ -9,9 +9,11 @@ import { AdminChangesPage } from './pages/AdminChangesPage';
 import { AdminsPage } from './pages/AdminsPage';
 import { AccountsPage } from './pages/AccountsPage';
 import { AuditPage } from './pages/AuditPage';
+import { DefaultTemplatesPage } from './pages/DefaultTemplatesPage';
 import { LoginPage } from './pages/LoginPage';
 import { PlansPage } from './pages/PlansPage';
 import { authProvider } from './authProvider';
+import { isLocalAdminPreview } from './localPreview';
 import { supabase } from './supabase';
 import type { AdminRole } from './adminApi';
 
@@ -50,14 +52,22 @@ export default function App() {
         resources={[
           { name: 'accounts', list: '/accounts', meta: { label: 'الحسابات' } },
           { name: 'plans', list: '/plans', meta: { label: 'الباقات' } },
+          { name: 'templates', list: '/templates', meta: { label: 'القوالب الافتراضية' } },
           { name: 'admin-changes', list: '/admin-changes', meta: { label: 'طلبات التغيير' } },
           { name: 'admins', list: '/admins', meta: { label: 'المديرون' } },
           { name: 'audit', list: '/audit', meta: { label: 'سجل الإدارة' } },
         ]}
-        options={{ syncWithLocation: true, warnWhenUnsavedChanges: true }}
+        options={{
+          syncWithLocation: true,
+          warnWhenUnsavedChanges: true,
+          disableTelemetry: true,
+        }}
       >
           <Routes>
-            <Route path="/login" element={<LoginPage />} />
+            <Route
+              path="/login"
+              element={isLocalAdminPreview ? <Navigate to="/accounts" replace /> : <LoginPage />}
+            />
             <Route
               element={
                 <Authenticated key="admin-protected" fallback={<Navigate to="/login" replace />}>
@@ -70,6 +80,10 @@ export default function App() {
               <Route index element={<RoleHomeRedirect />} />
               <Route path="/accounts" element={<RoleGuard roles={accountRoles}><AccountsPage /></RoleGuard>} />
               <Route path="/plans" element={<RoleGuard roles={billingRoles}><PlansPage /></RoleGuard>} />
+              <Route
+                path="/templates"
+                element={<RoleGuard roles={['system_owner']}><DefaultTemplatesPage /></RoleGuard>}
+              />
               <Route
                 path="/admin-changes"
                 element={<RoleGuard roles={billingRoles}><AdminChangesPage /></RoleGuard>}

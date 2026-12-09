@@ -13,6 +13,10 @@ const roleActions = {
     'plans.requestSave',
     'subscriptions.requestSave',
     'paypal.setup',
+    'templates.list',
+    'templates.save',
+    'templates.delete',
+    'templates.aiSuggest',
     'audit.list',
   ]),
   support_admin: new Set([

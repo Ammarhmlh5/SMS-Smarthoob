@@ -931,6 +931,20 @@ class Database {
       }
     }
 
+    // Remove locally cached synced templates that were deleted on the server
+    const localSyncedTemplates = await this.db!.getAllAsync<{ id: string }>(
+      `SELECT id FROM templates WHERE sync_status = 'synced' AND (user_id = ? OR is_default = 1)`,
+      [user.id]
+    );
+    for (const localTemplate of localSyncedTemplates) {
+      if (!templatesById.has(localTemplate.id)) {
+        await this.db!.runAsync(
+          `DELETE FROM templates WHERE id = ? AND sync_status = 'synced'`,
+          [localTemplate.id]
+        );
+      }
+    }
+
     // Pull campaigns
     const { data: campaigns, error: campaignsError } = await supabase
       .from('campaigns')

@@ -563,6 +563,21 @@ export default function DirectSendScreen() {
               onDirectSend={messageMode === 'prepared' ? handlePreparedDirectSend : undefined}
               canSendDirectly={Boolean(gatewaySettings?.default_connection_id)}
               directSendProgress={progress}
+              availableTemplates={messageMode === 'template'
+                ? templates.map(({ id, title, body }) => ({ id, title, body }))
+                : undefined}
+              selectedTemplateId={selectedTemplate}
+              onSelectRecommendedTemplate={(candidate) => {
+                setSelectedTemplate(candidate.templateId);
+                setMessageMode('template');
+                setRecipients([]);
+                setSendResult(null);
+              }}
+              onOpenTemplates={() => {
+                setShowImportModal(false);
+                setSharedFile(null);
+                router.push('/(tabs)/templates');
+              }}
               onOpenSettings={handleOpenGatewaySettings}
               onMapped={handleDocumentMapped}
               onCancel={handleCancelImport}
