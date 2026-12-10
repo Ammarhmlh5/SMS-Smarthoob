@@ -14,6 +14,11 @@ import {
   type PdfTextDocument,
 } from '@/lib/pdfRegions';
 import { extractInvoicePdfData } from '@/lib/pdfInvoiceRecords';
+import { suggestMapping } from './documentMapping';
+import type { ColumnInfo, VariableMapping } from './documentMapping';
+
+export { suggestMapping } from './documentMapping';
+export type { ColumnInfo, VariableMapping } from './documentMapping';
 
 const bidi = bidiFactory();
 
@@ -31,13 +36,6 @@ export function normalizeArabicDocumentText(value: string): string {
   return normalized.normalize('NFC').trim();
 }
 
-export type ColumnInfo = {
-  name: string;
-  type: 'phone' | 'name' | 'email' | 'amount' | 'date' | 'text' | 'unknown';
-  confidence: number;
-  sampleValues: string[];
-};
-
 export type DocumentAnalysis = {
   columns: string[];
   columnInfo: Record<string, ColumnInfo>;
@@ -46,12 +44,6 @@ export type DocumentAnalysis = {
   records?: Record<string, string>[];
   suggestedPhoneColumn?: string;
   suggestedNameColumn?: string;
-};
-
-export type VariableMapping = {
-  variable: string;
-  column: string;
-  confidence: number;
 };
 
 // =====================
@@ -436,86 +428,6 @@ export async function parseDocumentFile(uri: string, fileName: string): Promise<
     }
     throw new Error('تعذر تحليل الملف');
   }
-}
-
-// =====================
-// Variable Mapping
-// =====================
-
-export function suggestMapping(
-  variables: string[],
-  columns: string[],
-  columnInfo: Record<string, ColumnInfo>
-): VariableMapping[] {
-  const mappings: VariableMapping[] = [];
-
-  for (const variable of variables) {
-    const varLower = variable.toLowerCase().replace(/[_\s]/g, '');
-    
-    let bestMatch = '';
-    let bestConfidence = 0;
-
-    for (const column of columns) {
-      const colLower = column.toLowerCase().replace(/[_\s]/g, '');
-      const info = columnInfo[column];
-      
-      if (varLower === colLower) {
-        bestMatch = column;
-        bestConfidence = 1;
-        break;
-      }
-      
-      if (varLower.includes(colLower) || colLower.includes(varLower)) {
-        if (info.confidence > bestConfidence) {
-          bestMatch = column;
-          bestConfidence = info.confidence;
-        }
-      }
-      
-      const expectedTypes: Record<string, ColumnInfo['type'][]> = {
-        'name': ['name', 'text'],
-        'phone': ['phone', 'text'],
-        'mobile': ['phone', 'text'],
-        'email': ['email'],
-        'amount': ['amount'],
-        'total': ['amount'],
-        'price': ['amount'],
-        'date': ['date'],
-        'الاسم': ['name', 'text'],
-        'العميل': ['name', 'text'],
-        'المشترك': ['name', 'text'],
-        'الجوال': ['phone', 'text'],
-        'الهاتف': ['phone', 'text'],
-        'رقم_الجوال': ['phone', 'text'],
-        'رقم_الهاتف': ['phone', 'text'],
-        'المبلغ': ['amount'],
-        'السعر': ['amount'],
-        'القيمة': ['amount'],
-        'التاريخ': ['date'],
-        'تاريخ_الاستحقاق': ['date', 'text'],
-        'الوقت': ['date', 'text'],
-        'رقم_الطلب': ['text', 'amount'],
-        'رقم_الفاتورة': ['text', 'amount'],
-        'رقم_التتبع': ['text'],
-      };
-
-      const types = expectedTypes[variable] || expectedTypes[varLower] || [];
-      if (types.includes(info.type) && info.confidence > bestConfidence) {
-        bestMatch = column;
-        bestConfidence = info.confidence * 0.8;
-      }
-    }
-
-    if (bestMatch) {
-      mappings.push({
-        variable,
-        column: bestMatch,
-        confidence: bestConfidence,
-      });
-    }
-  }
-
-  return mappings;
 }
 
 // =====================
